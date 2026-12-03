@@ -1,3 +1,5 @@
+// Гизмо: отрисовка в скрытое окно + FBO (цветные оси на месте), пикинг
+// (грань под курсором / мимо), выравнивание Top/Bottom (screen right = +X).
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 

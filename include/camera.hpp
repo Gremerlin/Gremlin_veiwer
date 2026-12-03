@@ -1,61 +1,53 @@
 #pragma once
 
-#include <algorithm>
-#include <cmath>
 #include <glm/glm.hpp>
-#include <glm/gtc/matrix_transform.hpp>
 
+// ---------------------------------------------------------------------------
+// OrbitCamera — орбитальная камера, как в Blender.
+//
+// Идея: камера всегда смотрит на точку target и сидит на невидимой сфере
+// вокруг неё. Положение на сфере задают три числа:
+//   yaw      — горизонтальный угол (поворот вокруг вертикали Z), в градусах;
+//   pitch    — подъём над плоскостью XY, в градусах;
+//   distance — расстояние от камеры до target.
+//
+// Мир Z-up (конвенция Blender): вертикаль — ось Z, «пол» — плоскость XY.
+// Класс ничего не знает об OpenGL — это чистая математика, поэтому его
+// можно использовать и тестировать без окна и GL-контекста.
+// ---------------------------------------------------------------------------
 class OrbitCamera {
 public:
-    glm::vec3 target{0.0f};
-    float distance = 4.0f;
-    float yaw = 45.0f;
-    float pitch = 20.0f;
-    float min_distance = 0.05f;
-    float max_distance = 500.0f;
+    glm::vec3 target{0.0f};      // точка интереса: вокруг неё вращаемся, на неё смотрим
+    float distance = 4.0f;       // расстояние камера→target (зум меняет его)
+    float yaw = 45.0f;           // азимут, градусы
+    float pitch = 20.0f;         // подъём, градусы
+    float min_distance = 0.05f;  // нижний предел зума (не проваливаемся внутрь модели)
+    float max_distance = 500.0f; // верхний предел зума
 
-    static glm::vec3 world_up() { return {0.0f, 0.0f, 1.0f}; }
+    // Вертикаль мира (0,0,1). Статический метод: ответ не зависит от состояния.
+    static glm::vec3 world_up();
 
-    glm::vec3 position() const {
-        const float yaw_r = glm::radians(yaw);
-        const float pitch_r = glm::radians(pitch);
-        return target + glm::vec3(
-            distance * std::cos(pitch_r) * std::cos(yaw_r),
-            distance * std::cos(pitch_r) * std::sin(yaw_r),
-            distance * std::sin(pitch_r));
-    }
+    // Позиция камеры в мировых координатах: target + сферические координаты.
+    glm::vec3 position() const;
 
-    glm::mat4 view() const {
-        return glm::lookAt(position(), target, world_up());
-    }
+    // View-матрица: переводит мировые координаты в координаты камеры.
+    // Передаётся в шейдер как uView.
+    glm::mat4 view() const;
 
-    void orbit(float dx, float dy) {
-        // Grab-стиль как в Blender: сцена следует за мышью, гизмо вращается синхронно.
-        yaw -= dx * 0.35f;
-        pitch = std::clamp(pitch + dy * 0.35f, -89.0f, 89.0f);
-    }
+    // Вращение вида мышью; dx/dy — смещение курсора в пикселях.
+    // Grab-стиль как в Blender: сцена «следует» за мышью.
+    void orbit(float dx, float dy);
 
-    void pan(float dx, float dy, float viewport_height) {
-        const float speed = distance / std::max(viewport_height, 1.0f);
-        const glm::vec3 pos = position();
-        const glm::vec3 forward = glm::normalize(target - pos);
-        const glm::vec3 right = glm::normalize(glm::cross(forward, world_up()));
-        const glm::vec3 up = glm::normalize(glm::cross(right, forward));
-        target += (-right * dx + up * dy) * speed;
-    }
+    // Панорама: сдвиг точки interest в плоскости экрана (ПКМ или Shift+ЛКМ).
+    // viewport_height нужен, чтобы скорость сдвига не зависела от зума.
+    void pan(float dx, float dy, float viewport_height);
 
-    void zoom(float scroll) {
-        distance = std::clamp(distance * (1.0f - scroll * 0.12f), min_distance, max_distance);
-    }
+    // Зум колесом мыши: scroll > 0 — приближаем, scroll < 0 — отдаляем.
+    void zoom(float scroll);
 
-    void fit(const glm::vec3& aabb_min, const glm::vec3& aabb_max) {
-        target = (aabb_min + aabb_max) * 0.5f;
-        const glm::vec3 size = aabb_max - aabb_min;
-        const float radius = 0.5f * glm::length(size);
-        distance = std::max(radius * 6.0f, 0.5f);
-        min_distance = std::max(radius * 0.02f, 0.01f);
-        max_distance = std::max(radius * 40.0f, 20.0f);
-        yaw = 45.0f;
-        pitch = 20.0f;
-    }
+    // Вписать модель в кадр: target = центр AABB (габаритного ящика),
+    // distance подбирается по радиусу модели, углы сбрасываются на дефолтные.
+    // Вызывается ТОЛЬКО при первом запуске и по клавишам F/R:
+    // загрузка модели в работающее приложение камеру не трогает.
+    void fit(const glm::vec3& aabb_min, const glm::vec3& aabb_max);
 };

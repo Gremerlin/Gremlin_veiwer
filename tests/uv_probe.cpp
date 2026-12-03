@@ -1,10 +1,12 @@
+// Диагностический дамп Assimp (без GL): UV, нодовые трансформации,
+// embedded-текстуры. Инструмент расследования конвенций импорта.
 #include <assimp/Importer.hpp>
 #include <assimp/postprocess.h>
 #include <assimp/scene.h>
 
 #include <cstdio>
 
-#define STB_IMAGE_IMPLEMENTATION
+// Реализация stb линкуется из viewer_lib (src/texture.cpp) — здесь только объявления.
 #include <stb_image.h>
 
 static void dump_node(const aiNode* n, int depth) {

@@ -1,8 +1,12 @@
+// Ориентация текстуры: рендерим тестовый квад (верх картинки красный, низ
+// синий) в скрытое окно + FBO и проверяем пиксели: верх экрана красный,
+// низ синий. Ловит переворот UV/текстур при импорте Assimp.
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
 #include "model.hpp"
 #include "shader.hpp"
+#include "shader_sources.hpp"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>

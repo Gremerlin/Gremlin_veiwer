@@ -1,7 +1,10 @@
+// Панель GlPanel: отрисовка в скрытое окно + FBO (подложка, акцент, текст),
+// hit-test ползунков и значения шкалы LENS (12 / 106 / 200 мм).
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
-#include "ui.hpp"
+#include "gl_panel.hpp"
+#include "settings.hpp"
 
 #include <cmath>
 #include <cstdio>
@@ -36,16 +39,16 @@ int main() {
     glClearColor(0.11f, 0.12f, 0.14f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT);
 
-    Ui ui;
+    GlPanel ui;
     ui.init();
-    const float values[2] = {0.35f, 50.0f};
-    ui.draw(W, H, values, -1, -1);
+    Settings s;  // дефолты: fill=0.35, focal=50 — как в прежнем тесте
+    ui.draw(W, H, s);
 
     std::vector<unsigned char> px(static_cast<size_t>(W) * H * 4);
     glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
 
     int bar = 0, accent = 0, text = 0;
-    for (int y = H - Ui::kBarHeight; y < H; ++y) {
+    for (int y = H - s.bar_height; y < H; ++y) {
         for (int x = 0; x < W; ++x) {
             const size_t i = (static_cast<size_t>(y) * W + x) * 4;
             const int r = px[i], g = px[i + 1], b = px[i + 2];

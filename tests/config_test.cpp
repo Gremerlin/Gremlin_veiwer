@@ -1,0 +1,57 @@
+// Оффлайн-тест INI-парсера (без OpenGL): значения, дефолты, типы, комментарии.
+#include "config.hpp"
+#include "settings.hpp"
+
+#include <cmath>
+#include <cstdio>
+#include <fstream>
+
+int main() {
+    const char* path = "config_test_tmp.ini";
+    {
+        std::ofstream out(path);
+        out << "# комментарий\n"
+               "; тоже комментарий\n"
+               "[camera]\n"
+               "focal_mm = 35\n"
+               "fit_on_start = false\n"
+               "target = 1, 2, 3\n"
+               "[scene]\n"
+               "background = 0.5, 0.6, 0.7\n"
+               "grid_size = 25\n"
+               "[light]\n"
+               "fill_intensity = 1.25\n"
+               "[model]\n"
+               "default_model = ../assets/head.glb\n"
+               "[panel]\n"
+               "lens_max = 300\n";
+    }
+
+    Config cfg;
+    bool ok = cfg.load(path);
+    Settings s;
+    cfg.apply(s);
+
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    ok = ok && near(s.focal_mm, 35.0f) && !s.fit_on_start;
+    ok = ok && s.cam_target == glm::vec3(1, 2, 3);
+    ok = ok && s.background == glm::vec3(0.5f, 0.6f, 0.7f);
+    ok = ok && near(s.grid_size, 25.0f) && near(s.fill_intensity, 1.25f);
+    ok = ok && s.default_model == "../assets/head.glb" && near(s.lens_max, 300.0f);
+    // Отсутствующие ключи сохраняют дефолты Settings.
+    ok = ok && near(s.ambient, 0.18f) && s.grid_divisions == 20 && s.show_grid;
+    // Относительный путь разрешается от папки конфига.
+    ok = ok && cfg.dir() == ".";
+
+    // Несуществующий файл: load = false, дефолты нетронуты.
+    Config missing;
+    ok = ok && !missing.load("no_such_file_12345.ini");
+    Settings d;
+    missing.apply(d);
+    ok = ok && near(d.focal_mm, 50.0f) && d.fit_on_start;
+
+    std::remove(path);
+    std::printf(ok ? "PASS: конфиг читается, дефолты сохраняются\n"
+                   : "FAIL: проблема с парсером конфига\n");
+    return ok ? 0 : 1;
+}

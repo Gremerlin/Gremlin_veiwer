@@ -4,43 +4,62 @@
 Цель — поведение и вид как в Blender: Z-up мир, навигация, гизмо, объектив в мм.
 Модели приходят из Blender (glTF/GLB и др.).
 
-Дата среза: 2026-11-30. Всё описанное ниже реализовано, собрано и проверено тестами.
+Дата среза: 2026-12-04 (архитектурный рефакторинг). Всё описанное ниже реализовано,
+собрано и проверено тестами (7/7 PASS). Точка отката до рефакторинга: коммит 319aa01.
 
 ## Сборка и запуск
 
 ```bash
 ./tools/cmake/bin/cmake -S . -B build        # портативный CMake лежит в tools/
 ./tools/cmake/bin/cmake --build build -j$(nproc)
-./build/model-viewer [путь/к/модели.glb]     # без аргумента — голова гоблина
+./tools/cmake/bin/ctest --test-dir build --output-on-failure   # все тесты
+./build/model-viewer [путь/к/модели.glb]     # без аргумента — default_model из конфига или гоблин
 ```
 
 Системные зависимости: `libglfw3-dev`, `libglm-dev`, `libassimp-dev` (5.4.3), `libstb-dev`.
-Тесты собираются вручную (в CMake не включены), см. раздел «Тесты».
+Настройки вида: `config/viewer.ini` (см. README и комментарии в самом файле).
 
 ## Структура проекта
 
+Один модуль = пара `include/<имя>.hpp` (объявления) + `src/<имя>.cpp` (реализация).
+Весь код прокомментирован по-русски учебным языком. Сборка: статическая библиотека
+`viewer_lib` (все модули) + тонкий `main.cpp`; тесты линкуют ту же библиотеку.
+
 ```
 model-viewer/
-├── CMakeLists.txt            # один таргет model-viewer: src/main.cpp + src/glad.c
-├── README.md                 # пользовательская инструкция (сборка, управление)
+├── CMakeLists.txt            # viewer_lib + model-viewer + 7 тестов (CTest)
+├── README.md                 # пользовательская инструкция (сборка, конфиг, управление)
 ├── PROJECT_NOTES.md          # этот файл
-├── include/
-│   ├── glad/glad.h, KHR/     # загрузчик OpenGL
+├── config/viewer.ini         # ВСЕ настраиваемые параметры вида (с комментариями)
+├── include/                  # объявления модулей (что делает модуль)
+│   ├── glad/glad.h, KHR/     # загрузчик OpenGL (сторонний)
+│   ├── app.hpp               # Application: окно, цикл, ввод; владеет всеми модулями
+│   ├── settings.hpp          # Settings: все параметры + дефолты (plain data)
+│   ├── config.hpp            # Config: INI-парсер (key=value, [секции], #комментарии)
 │   ├── camera.hpp            # OrbitCamera: yaw/pitch/distance/target, Z-up
-│   ├── model.hpp             # Model/Mesh/Vertex: Assimp-импорт, текстуры, AABB, load_goblin
-│   ├── shader.hpp            # Shader + GLSL: меш (key+fill свет), линии, solid/textured для UI
-│   ├── grid.hpp              # сетка в плоскости XY (z=0)
-│   ├── gizmo.hpp             # ViewGizmo: куб видов в правом верхнем углу
-│   ├── ui.hpp                # Ui: панель ползунков вдоль верхнего края
-│   └── font.hpp              # font5x7: растровый шрифт 5x7 + генерация текстур текста
-├── src/
-│   ├── main.cpp              # окно, цикл рендера, ввод, анимация видов, интеграция UI/гизмо
-│   └── glad.c
+│   ├── model.hpp             # Model/Mesh/Vertex: Assimp-импорт, AABB, to_blender
+│   ├── texture.hpp           # загрузка текстур (stb), embedded-текстуры GLB
+│   ├── goblin.hpp            # build_goblin(Model&): процедурная голова
+│   ├── grid.hpp              # Grid: фиксированная сетка в XY (z=0)
+│   ├── renderer.hpp          # Renderer: фон, сетка, меши, свет (из Settings)
+│   ├── shader.hpp            # Shader: обёртка компиляции/линковки GLSL
+│   ├── shader_sources.hpp    # тексты GLSL (меш, линии, solid/textured для UI)
+│   ├── gizmo.hpp             # ViewGizmo: куб видов, пикинг, view_angles
+│   ├── ui_panel.hpp          # UiPanel: ИНТЕРФЕЙС панели (швы под GUI-библиотеку)
+│   ├── gl_panel.hpp          # GlPanel : UiPanel — самописная панель на OpenGL
+│   └── font.hpp              # font5x7: растровый шрифт + текстуры текста
+├── src/                      # реализации (как делает) + main.cpp (~10 строк) + glad.c
 ├── scripts/fetch-cmake.sh    # скачивание портативного CMake
-├── tools/cmake/              # портативный CMake 3.31
+├── tools/                    # скачанные cmake/debs/sysroot (в git не попадают)
 ├── tests/                    # offscreen-тесты и генераторы тестовых GLB (см. ниже)
 └── build/                    # артефакты сборки
 ```
+
+Ключевые швы для расширения:
+- **GUI-библиотека**: новый класс-наследник `UiPanel` вместо `GlPanel`
+  (выбор реализации — единственное место в `Application::init_modules`).
+- **Файл-менеджер/каталог моделей**: вызывает `Application::load_model(path)`.
+- **Новые параметры вида**: поле в `Settings` + ключ в `Config::apply` + строка в viewer.ini.
 
 ## Ключевые конвенции (важно не сломать)
 
@@ -90,11 +109,29 @@ model-viewer/
    первом запуске и по F/R. Сетка больше не перестраивается под габариты модели:
    фиксированная `grid.build(10, 20)` один раз при старте (перестроение меняло
    масштабную картину сцены и воспринималось как скачок камеры).
-10. **Дефолтная модель — голова гоблина** вместо куба (`Model::load_goblin()` в
-    model.hpp, helpers в `goblin_detail`): процедурные эллипсоиды и трубки по
-    Безье, мир Z-up, лицо в −Y. Череп со скульптурой (надбровье, глазницы, скулы,
-    челюсть), длинный острый нос, большие острые уши, глаза со щелевидными
-    зрачками, злые брови, ухмылка, клыки. Нормали — сглаженные по граням.
+10. **Дефолтная модель — голова гоблина** вместо куба (тогда `Model::load_goblin()`,
+    после рефакторинга — `build_goblin(Model&)` в goblin.hpp/.cpp): процедурные
+    эллипсоиды и трубки по Безье, мир Z-up, лицо в −Y. Череп со скульптурой
+    (надбровье, глазницы, скулы, челюсть), длинный острый нос, большие острые уши,
+    глаза со щелевидными зрачками, злые брови, ухмылка, клыки. Нормали сглаженные.
+11. **Архитектурный рефакторинг (2026-12-04)** — поведение и вид сохранены
+    (перенос кода дословно, 7/7 тестов PASS на каждом шаге):
+    - header-only модули разделены на пары .hpp/.cpp; `STB_IMAGE_IMPLEMENTATION`
+      теперь ровно один — в texture.cpp;
+    - `main.cpp` (~330 строк с глобальным `g_app`) → класс `Application`
+      (app.hpp/.cpp) + тонкий main.cpp; колбэки GLFW через user pointer;
+    - отрисовка сцены вынесена в `Renderer`; свет/фон/сетка/объектив из `Settings`;
+      в фрагментный шейдер добавлены uniform'ы uAmbient/uSpecular/uShininess
+      (дефолты = прежние константы 0.18/0.35/48);
+    - панель за интерфейсом `UiPanel` (ui_panel.hpp), реализация `GlPanel`
+      (gl_panel.hpp/.cpp, бывший класс Ui + логика ползунков из main);
+      гизмо получил `configure(size, margin, top_margin)`;
+    - `Settings` + `Config` (INI без зависимостей) + `config/viewer.ini`:
+      стартовая камера (fit_on_start/distance/yaw/pitch/target), свет, фон,
+      сетка, default_model (относительный путь от папки конфига), гизмо, панель;
+    - тесты встроены в CMake/CTest (таргеты линкуют viewer_lib), добавлен
+      config_test; ui_test переведён на GlPanel+Settings (проверки те же);
+    - весь код прокомментирован по-русски учебным языком.
 
 ## Управление (текущее)
 
@@ -117,18 +154,20 @@ python3 tests/make_test_pillar.py yup tests/test_pillar_yup.glb
 python3 tests/make_test_pillar.py blender tests/test_pillar_blender.glb  # корень повёрнут −90°X
 ```
 
-Сборка и запуск (шаблон; uv_probe — без GL):
+Сборка и запуск — через CMake/CTest (тесты линкуют viewer_lib, ассеты передаются
+автоматически):
 ```bash
-g++ -std=c++17 -Iinclude -I/usr/include/stb tests/<test>.cpp src/glad.c -lglfw -lassimp -ldl -o tests/<test>
-./tests/<test> [ассет]
+./tools/cmake/bin/cmake --build build -j$(nproc)
+./tools/cmake/bin/ctest --test-dir build --output-on-failure
 ```
-- `uv_probe.cpp <glb>` — дамп UV, нодовых трансформаций, embedded-текстур Assimp (диагностика).
-- `render_test.cpp test_quad.glb` — ориентация текстуры: верх экрана красный, низ синий.
-- `orientation_test.cpp <pillar.glb>` — AABB: колонна стоит вдоль Z (оба варианта GLB).
-- `gizmo_test.cpp` — отрисовка гизмо, цветные оси, пикинг, выравнивание Top/Bottom (screen right = +X).
-- `ui_test.cpp` — панель, ползунки, hit-test, значения шкалы LENS (12/106/200).
+- `uv_probe <glb>` — дамп UV, нодовых трансформаций, embedded-текстур Assimp (диагностика).
+- `render_test test_quad.glb` — ориентация текстуры: верх экрана красный, низ синий.
+- `orientation_test <pillar.glb>` — AABB: колонна стоит вдоль Z (два теста: yup и blender).
+- `gizmo_test` — отрисовка гизмо, цветные оси, пикинг, выравнивание Top/Bottom (screen right = +X).
+- `ui_test` — панель (GlPanel), ползунки, hit-test, значения шкалы LENS (12/106/200).
+- `config_test` — INI-парсер: значения, типы, дефолты, отсутствующий файл (без GL).
 
-Все тесты на момент среза: PASS.
+Все тесты на момент среза: 7/7 PASS.
 
 ## Известные ограничения / возможные следующие шаги
 
@@ -137,7 +176,11 @@ g++ -std=c++17 -Iinclude -I/usr/include/stb tests/<test>.cpp src/glad.c -lglfw -
 - Нет скиннинга/анимаций, morph-таргетов; нодовые трансформации применяются статически.
 - UI минимальный: шрифт 5x7 только латиница/цифры (подписи FILL/LENS), нет кириллицы;
   ползунки не масштабируются под узкие окна (блоки фиксированной ширины ~340 px).
+  Высота панели и диапазоны ползунков настраиваются в viewer.ini; замена на
+  GUI-библиотеку — через интерфейс UiPanel (пока не реализована).
 - Координаты мыши (window) и фреймбуфера считаются 1:1 — на HiDPI может разъезжаться.
 - Кэш текстур по строке ссылки (`*0` и т.п.); повторные загрузки модели пересоздают GL-ресурсы.
-- Тесты не встроены в CMake/CTest — собираются вручную командами выше.
+- Конфиг читается один раз при старте из config/viewer.ini от рабочей папки запуска;
+  ползунки не сохраняются обратно в файл.
 - Гизмо-текст на очень широком угле (12 мм) мельчает (куб дальше от камеры) — приемлемо.
+- Файл-менеджер/каталогизация моделей — запланированное расширение (швы готовы).
