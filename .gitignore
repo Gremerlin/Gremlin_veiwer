@@ -1,0 +1,21 @@
+/build/
+# Скачанные инструменты и зависимости: портативный CMake, .deb-пакеты, sysroot
+/tools/
+CMakeCache.txt
+CMakeFiles/
+.cache/
+*.o
+*.a
+*.so
+.idea/
+.vscode/
+compile_commands.json
+
+# Скомпилированные тестовые бинарники; в git остаются только исходники и ассеты
+/tests/*
+!/tests/*.cpp
+!/tests/*.py
+!/tests/*.glb
+
+# Локальные настройки инструмента
+.qwen/
