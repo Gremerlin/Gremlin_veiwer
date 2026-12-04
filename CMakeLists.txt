@@ -21,6 +21,8 @@ endif()
 # ---------------------------------------------------------------------------
 add_library(viewer_lib STATIC
   src/app.cpp
+  src/animation.cpp
+  src/assimp_loader.cpp
   src/camera.cpp
   src/config.cpp
   src/font.cpp
@@ -92,4 +94,17 @@ if(BUILD_TESTING)
   add_executable(config_test tests/config_test.cpp)
   target_link_libraries(config_test PRIVATE viewer_lib)
   add_test(NAME config_test COMMAND config_test)
+
+  # Контракт загрузчика (SceneData) — без GL: структура quad и Z-up pillar.
+  add_executable(loader_test tests/loader_test.cpp)
+  target_link_libraries(loader_test PRIVATE viewer_lib)
+  add_test(NAME loader_quad COMMAND loader_test ${TEST_ASSETS}/test_quad.glb quad)
+  add_test(NAME loader_pillar_blender COMMAND loader_test ${TEST_ASSETS}/test_pillar_blender.glb pillar)
+
+  # Анимации (без GL): нодовая анимация + тайминг, скиннинг двух костей.
+  # Ассеты: python3 tests/make_test_anim.py node|skin tests/test_anim_*.glb
+  add_executable(animation_test tests/animation_test.cpp)
+  target_link_libraries(animation_test PRIVATE viewer_lib)
+  add_test(NAME animation_node COMMAND animation_test ${TEST_ASSETS}/test_anim_node.glb node)
+  add_test(NAME animation_skin COMMAND animation_test ${TEST_ASSETS}/test_anim_skin.glb skin)
 endif()

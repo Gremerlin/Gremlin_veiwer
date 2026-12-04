@@ -117,6 +117,10 @@ void Config::apply(Settings& s) const {
 
     s.default_model = get_string("model", "default_model", s.default_model);
 
+    s.anim_autoplay = get_bool("animation", "autoplay", s.anim_autoplay);
+    s.anim_speed = get_float("animation", "speed", s.anim_speed);
+    s.anim_loop = get_bool("animation", "loop", s.anim_loop);
+
     s.gizmo_size = get_int("gizmo", "size", s.gizmo_size);
     s.gizmo_margin = get_int("gizmo", "margin", s.gizmo_margin);
     s.gizmo_top_margin = get_int("gizmo", "top_margin", s.gizmo_top_margin);
@@ -126,4 +130,5 @@ void Config::apply(Settings& s) const {
     s.fill_max = get_float("panel", "fill_max", s.fill_max);
     s.lens_min = get_float("panel", "lens_min", s.lens_min);
     s.lens_max = get_float("panel", "lens_max", s.lens_max);
+    s.anim_bar_height = get_int("panel", "anim_bar_height", s.anim_bar_height);
 }

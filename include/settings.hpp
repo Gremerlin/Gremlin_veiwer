@@ -44,6 +44,11 @@ struct Settings {
     // Приоритет: аргумент запуска > default_model > процедурный гоблин.
     std::string default_model;
 
+    // [animation] — проигрывание анимаций модели (FBX/GLB)
+    bool anim_autoplay = true;       // автоматически играть при загрузке модели с клипами
+    float anim_speed = 1.0f;         // множитель скорости проигрывания
+    bool anim_loop = true;           // зацикливать клип
+
     // [gizmo] — навигационный куб
     int gizmo_size = 110;            // сторона квадрата гизмо, px
     int gizmo_margin = 12;           // отступ от правого края
@@ -55,4 +60,5 @@ struct Settings {
     float fill_max = 2.0f;
     float lens_min = 12.0f;          // диапазон ползунка LENS, мм
     float lens_max = 200.0f;
+    int anim_bar_height = 36;        // высота НИЖНЕЙ панели анимаций, px
 };

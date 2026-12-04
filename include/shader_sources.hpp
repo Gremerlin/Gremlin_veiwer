@@ -21,6 +21,8 @@ inline constexpr const char* kVertexShader = R"(
 layout (location = 0) in vec3 aPos;
 layout (location = 1) in vec3 aNormal;
 layout (location = 2) in vec2 aUv;
+layout (location = 3) in ivec4 aBoneIds;
+layout (location = 4) in vec4 aBoneWeights;
 
 out vec3 vWorldPos;
 out vec3 vNormal;
@@ -29,11 +31,26 @@ out vec2 vUv;
 uniform mat4 uModel;
 uniform mat4 uView;
 uniform mat4 uProj;
+uniform int uSkinned;
+// Палитра костей скинованного меша (128 = kMaxBones в scene_data.hpp).
+uniform mat4 uBones[128];
 
 void main() {
-    vec4 world = uModel * vec4(aPos, 1.0);
+    vec4 local = vec4(aPos, 1.0);
+    vec3 nrm = aNormal;
+    if (uSkinned == 1) {
+        // GPU-скиннинг: вершина = взвешенная сумма трансформаций костей.
+        // Матрица кости уже содержит bind-offset и мировое положение нода.
+        mat4 skin = aBoneWeights.x * uBones[aBoneIds.x]
+                  + aBoneWeights.y * uBones[aBoneIds.y]
+                  + aBoneWeights.z * uBones[aBoneIds.z]
+                  + aBoneWeights.w * uBones[aBoneIds.w];
+        local = skin * local;
+        nrm = mat3(skin) * nrm;
+    }
+    vec4 world = uModel * local;
     vWorldPos = world.xyz;
-    vNormal = mat3(transpose(inverse(uModel))) * aNormal;
+    vNormal = mat3(transpose(inverse(uModel))) * nrm;
     vUv = aUv;
     gl_Position = uProj * uView * world;
 }

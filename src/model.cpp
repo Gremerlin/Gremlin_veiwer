@@ -1,14 +1,8 @@
 #include "model.hpp"
+#include "model_loader.hpp"
 #include "texture.hpp"
 
-#include <assimp/Importer.hpp>
-#include <assimp/postprocess.h>
-#include <assimp/scene.h>
-
-#include <glm/gtc/matrix_transform.hpp>
-
 #include <cstddef>   // offsetof
-#include <cstdlib>   // std::atoi
 #include <iostream>
 #include <limits>
 
@@ -33,18 +27,10 @@ void Mesh::destroy() {
     vao = vbo = ebo = 0;
     texture = 0;
     has_texture = false;
-}
-
-// ---------------------------------------------------------------------------
-// Вспомогательное: матрица Assimp → матрица GLM.
-// aiMatrix4x4 хранит элементы по строкам (a1..d4), GLM — по столбцам,
-// поэтому при переносе строки и столбцы меняются местами.
-// ---------------------------------------------------------------------------
-static glm::mat4 to_glm(const aiMatrix4x4& m) {
-    return glm::mat4(m.a1, m.b1, m.c1, m.d1,
-                     m.a2, m.b2, m.c2, m.d2,
-                     m.a3, m.b3, m.c3, m.d3,
-                     m.a4, m.b4, m.c4, m.d4);
+    bones.clear();
+    bone_palette.clear();
+    skinned = false;
+    node = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -54,45 +40,126 @@ static glm::mat4 to_glm(const aiMatrix4x4& m) {
 void Model::clear() {
     for (auto& m : meshes) m.destroy();
     meshes.clear();
-    for (auto& kv : texture_cache) {
-        if (kv.second) glDeleteTextures(1, &kv.second);
+    for (GLuint tex : textures_gl) {
+        if (tex) glDeleteTextures(1, &tex);
     }
-    texture_cache.clear();
+    textures_gl.clear();
+    nodes.clear();
+    clips.clear();
+    node_globals.clear();
+    player.set_clips(nullptr);
+    player.playing = false;
+    root = 0;
     path.clear();
 }
 
 bool Model::load(const std::string& file) {
-    Assimp::Importer importer;
-    // Постобработка: триангуляция, сглаженные нормали, тангенсы,
-    // склейка одинаковых вершин, оптимизация кэша, приведение UV.
-    const aiScene* scene = importer.ReadFile(
-        file,
-        aiProcess_Triangulate |
-        aiProcess_GenSmoothNormals |
-        aiProcess_CalcTangentSpace |
-        aiProcess_JoinIdenticalVertices |
-        aiProcess_ImproveCacheLocality |
-        aiProcess_TransformUVCoords);
-
-    if (!scene || !scene->mRootNode || (scene->mFlags & AI_SCENE_FLAGS_INCOMPLETE)) {
-        std::cerr << "Assimp: " << importer.GetErrorString() << std::endl;
+    // Загрузчик выбирается фабрикой (единственное место знания о Assimp).
+    const std::unique_ptr<IModelLoader> loader = create_model_loader();
+    SceneData scene;
+    std::string error;
+    if (!loader->load(file, scene, error)) {
+        std::cerr << error << std::endl;
         return false;
     }
-
     clear();
     path = file;
-    // Папка модели — для разрешения относительных ссылок на текстуры.
-    const auto slash = file.find_last_of("/\\");
-    const std::string dir = (slash == std::string::npos) ? "." : file.substr(0, slash);
+    return build_from_scene(std::move(scene));
+}
 
+bool Model::build_from_scene(SceneData&& scene) {
+    nodes = std::move(scene.nodes);
+    root = scene.root;
+    clips = std::move(scene.animations);
+    player.set_clips(&clips);
+
+    // Текстуры: сжатые байты декодирует stb (с переворотом строк),
+    // сырые RGBA загружаются с переворотом — обе конвенции дают v=0 снизу.
+    textures_gl.reserve(scene.textures.size());
+    for (const SceneTexture& tex : scene.textures) {
+        GLuint id = 0;
+        if (tex.compressed) {
+            id = load_texture_memory(tex.bytes.data(), static_cast<int>(tex.bytes.size()));
+        } else {
+            id = upload_rgba_flipped(tex.width, tex.height, tex.bytes.data());
+        }
+        textures_gl.push_back(id);
+    }
+
+    // Bind-поза: глобальные матрицы из статических трансформаций нодов.
+    node_globals.assign(nodes.size(), glm::mat4(1.0f));
+    if (!nodes.empty()) {
+        std::vector<glm::mat4> locals;
+        locals.reserve(nodes.size());
+        for (const SceneNode& n : nodes) locals.push_back(n.transform);
+        compute_node_globals(nodes, root, locals, node_globals);
+    }
+
+    // Меши: один GL-меш на каждую ссылку «нод → меш» (как и раньше).
     aabb_min = glm::vec3(std::numeric_limits<float>::max());
     aabb_max = glm::vec3(std::numeric_limits<float>::lowest());
-    process_node(scene->mRootNode, scene, dir, glm::mat4(1.0f));
+    for (size_t ni = 0; ni < nodes.size(); ++ni) {
+        for (int mi : nodes[ni].meshes) {
+            const SceneMesh& sm = scene.meshes[mi];
+            GLuint tex = 0;
+            glm::vec3 albedo{0.82f, 0.82f, 0.85f};
+            if (sm.material >= 0 && sm.material < static_cast<int>(scene.materials.size())) {
+                const SceneMaterial& mat = scene.materials[sm.material];
+                albedo = mat.albedo;
+                if (mat.texture >= 0 && mat.texture < static_cast<int>(textures_gl.size())) {
+                    tex = textures_gl[mat.texture];
+                }
+            }
+            Mesh mesh = upload(sm.vertices, sm.indices, tex, albedo);
+            mesh.node = static_cast<int>(ni);
+            mesh.skinned = !sm.bones.empty();
+            mesh.bones = sm.bones;
+            mesh.bone_palette.assign(sm.bones.size(), glm::mat4(1.0f));
+
+            // AABB — по bind-позе в мировых координатах (для вписывания камеры).
+            const glm::mat4& world = node_globals[ni];
+            for (const Vertex& v : sm.vertices) {
+                const glm::vec3 p = glm::vec3(world * glm::vec4(v.position, 1.0f));
+                aabb_min = glm::min(aabb_min, p);
+                aabb_max = glm::max(aabb_max, p);
+            }
+            meshes.push_back(std::move(mesh));
+        }
+    }
     if (meshes.empty()) {
-        std::cerr << "Модель не содержит треугольников: " << file << std::endl;
+        std::cerr << "Модель не содержит треугольников: " << path << std::endl;
         return false;
     }
+    update_pose();
     return true;
+}
+
+void Model::update_pose() {
+    // Глобальные матрицы текущей позы: плеер переопределяет локальные
+    // трансформации каналами клипа (без клипов — bind-поза).
+    if (!nodes.empty()) {
+        player.evaluate(nodes, root, node_globals);
+    }
+    // Палитра костей каждого скинованного меша: global(нод кости) × offset.
+    for (Mesh& mesh : meshes) {
+        if (!mesh.skinned) continue;
+        for (size_t b = 0; b < mesh.bones.size(); ++b) {
+            const SceneBone& bone = mesh.bones[b];
+            const glm::mat4 global = (bone.node >= 0 && bone.node < static_cast<int>(node_globals.size()))
+                ? node_globals[bone.node] : glm::mat4(1.0f);
+            mesh.bone_palette[b] = global * bone.offset;
+        }
+    }
+}
+
+glm::mat4 Model::mesh_transform(const Mesh& mesh) const {
+    // Скинованный меш: вершины деформирует палитра (уже в мировых координатах),
+    // дополнительная матрица нода не нужна. Остальные — матрица их нода.
+    if (mesh.skinned) return glm::mat4(1.0f);
+    if (mesh.node >= 0 && mesh.node < static_cast<int>(node_globals.size())) {
+        return node_globals[mesh.node];
+    }
+    return glm::mat4(1.0f);
 }
 
 void Model::draw() const {
@@ -109,7 +176,8 @@ Mesh Model::upload(const std::vector<Vertex>& vertices,
     mesh.has_texture = texture != 0;
     mesh.albedo = albedo;
 
-    // VAO запоминает формат вершин: атрибут 0 = позиция, 1 = нормаль, 2 = UV.
+    // VAO запоминает формат вершин: атрибут 0 = позиция, 1 = нормаль, 2 = UV,
+    // 3 = индексы костей (ivec4), 4 = веса костей (vec4).
     // GLsizei/offsetof задают шаг (sizeof(Vertex)) и смещение каждого поля.
     glGenVertexArrays(1, &mesh.vao);
     glGenBuffers(1, &mesh.vbo);
@@ -125,130 +193,10 @@ Mesh Model::upload(const std::vector<Vertex>& vertices,
     glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, normal)));
     glEnableVertexAttribArray(2);
     glVertexAttribPointer(2, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, uv)));
+    glEnableVertexAttribArray(3);
+    glVertexAttribIPointer(3, 4, GL_INT, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, bones)));
+    glEnableVertexAttribArray(4);
+    glVertexAttribPointer(4, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), reinterpret_cast<void*>(offsetof(Vertex, weights)));
     glBindVertexArray(0);
     return mesh;
-}
-
-void Model::process_node(const aiNode* node, const aiScene* scene, const std::string& dir,
-                         const glm::mat4& parent) {
-    // Blender и другие DCC кладут поворот мировых осей в корневой нод —
-    // без накопления нодовых трансформаций модель ложится на бок.
-    const glm::mat4 world = parent * to_glm(node->mTransformation);
-    for (unsigned i = 0; i < node->mNumMeshes; ++i) {
-        meshes.push_back(process_mesh(scene->mMeshes[node->mMeshes[i]], scene, dir, world));
-    }
-    for (unsigned i = 0; i < node->mNumChildren; ++i) {
-        process_node(node->mChildren[i], scene, dir, world);
-    }
-}
-
-Mesh Model::process_mesh(const aiMesh* mesh, const aiScene* scene, const std::string& dir,
-                         const glm::mat4& transform) {
-    std::vector<Vertex> vertices;
-    std::vector<unsigned> indices;
-    vertices.reserve(mesh->mNumVertices);
-    // Нормали трансформируются inverse-transpose матрицей: иначе при
-    // неравномерном масштабе они перестанут быть перпендикулярны поверхности.
-    const glm::mat3 normal_mat = glm::transpose(glm::inverse(glm::mat3(transform)));
-    for (unsigned i = 0; i < mesh->mNumVertices; ++i) {
-        Vertex v;
-        const glm::vec3 p = glm::vec3(transform * glm::vec4(
-            mesh->mVertices[i].x, mesh->mVertices[i].y, mesh->mVertices[i].z, 1.0f));
-        v.position = to_blender(p);
-        if (mesh->HasNormals()) {
-            const glm::vec3 n = normal_mat * glm::vec3(
-                mesh->mNormals[i].x, mesh->mNormals[i].y, mesh->mNormals[i].z);
-            v.normal = glm::normalize(to_blender(n));
-        } else {
-            v.normal = {0.0f, 0.0f, 1.0f};
-        }
-        if (mesh->mTextureCoords[0]) {
-            v.uv = {mesh->mTextureCoords[0][i].x, mesh->mTextureCoords[0][i].y};
-        } else {
-            v.uv = {0.0f, 0.0f};
-        }
-        aabb_min = glm::min(aabb_min, v.position);
-        aabb_max = glm::max(aabb_max, v.position);
-        vertices.push_back(v);
-    }
-    for (unsigned i = 0; i < mesh->mNumFaces; ++i) {
-        const aiFace& face = mesh->mFaces[i];
-        for (unsigned j = 0; j < face.mNumIndices; ++j) {
-            indices.push_back(face.mIndices[j]);
-        }
-    }
-
-    // Материал: текстура базового цвета + albedo. Если текстура есть,
-    // albedo по умолчанию белый (чтобы не тонировать картинку).
-    GLuint tex = 0;
-    glm::vec3 albedo{0.82f, 0.82f, 0.85f};
-    if (mesh->mMaterialIndex >= 0) {
-        const aiMaterial* mat = scene->mMaterials[mesh->mMaterialIndex];
-        tex = load_material_texture(mat, scene, dir);
-        albedo = tex ? glm::vec3(1.0f) : glm::vec3(0.82f, 0.82f, 0.85f);
-        aiColor4D base(1.f, 1.f, 1.f, 1.f);
-        if (mat->Get(AI_MATKEY_BASE_COLOR, base) == AI_SUCCESS) {
-            albedo = {base.r, base.g, base.b};
-        } else {
-            aiColor3D color(1.f, 1.f, 1.f);
-            if (mat->Get(AI_MATKEY_COLOR_DIFFUSE, color) == AI_SUCCESS) {
-                albedo = {color.r, color.g, color.b};
-            }
-        }
-        // Чёрный albedo вместе с текстурой сделал бы меш невидимым.
-        if (tex && albedo.r + albedo.g + albedo.b < 0.001f) {
-            albedo = glm::vec3(1.0f);
-        }
-    }
-    return upload(vertices, indices, tex, albedo);
-}
-
-GLuint Model::load_material_texture(const aiMaterial* mat, const aiScene* scene, const std::string& dir) {
-    // Поддерживаем одну текстуру на меш: сначала base color (glTF PBR),
-    // затем diffuse (классические форматы).
-    const aiTextureType types[] = {
-        aiTextureType_BASE_COLOR,
-        aiTextureType_DIFFUSE
-    };
-    for (aiTextureType type : types) {
-        if (mat->GetTextureCount(type) == 0) continue;
-        aiString str;
-        if (mat->GetTexture(type, 0, &str) != AI_SUCCESS) continue;
-        if (str.length == 0) continue;
-        if (GLuint tex = resolve_texture(scene, dir, str.C_Str())) {
-            return tex;
-        }
-    }
-    return 0;
-}
-
-GLuint Model::resolve_texture(const aiScene* scene, const std::string& dir, const char* ref) {
-    const std::string key = ref;
-    auto cached = texture_cache.find(key);
-    if (cached != texture_cache.end()) return cached->second;
-
-    GLuint id = 0;
-    // Ссылка вида "*0" — embedded-текстура GLB под индексом 0.
-    const aiTexture* embedded = scene->GetEmbeddedTexture(ref);
-    if (!embedded && !key.empty() && key[0] == '*') {
-        const unsigned idx = static_cast<unsigned>(std::atoi(key.c_str() + 1));
-        if (idx < scene->mNumTextures) embedded = scene->mTextures[idx];
-    }
-    if (embedded) {
-        id = load_embedded_texture(embedded);
-    } else {
-        // Внешний файл: относительные пути разрешаем от папки модели.
-        std::string full = key;
-        if (!full.empty() && full[0] != '/') {
-            full = dir + "/" + full;
-        }
-        id = load_texture_file(full);
-    }
-    if (id) {
-        texture_cache.emplace(key, id);
-        std::cout << "Текстура: " << key << std::endl;
-    } else {
-        std::cerr << "Не удалось загрузить текстуру: " << key << std::endl;
-    }
-    return id;
 }

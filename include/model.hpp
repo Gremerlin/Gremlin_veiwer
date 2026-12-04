@@ -3,30 +3,20 @@
 #include <glad/glad.h>
 #include <glm/glm.hpp>
 
+#include "animation.hpp"
+#include "scene_data.hpp"
+
 #include <string>
-#include <unordered_map>
 #include <vector>
 
-// Типы Assimp объявляем заранее (forward declaration): в заголовке нужны
-// только указатели на них, полные определения подключаются в model.cpp.
-struct aiScene;
-struct aiNode;
-struct aiMesh;
-struct aiMaterial;
-
 // ---------------------------------------------------------------------------
-// Vertex — одна вершина меша: позиция, нормаль (для света), UV (для текстуры).
-// Формат памяти должен совпадать с layout(location=...) в вершинном шейдере.
-// ---------------------------------------------------------------------------
-struct Vertex {
-    glm::vec3 position;
-    glm::vec3 normal;
-    glm::vec2 uv;
-};
-
-// ---------------------------------------------------------------------------
-// Mesh — один материал = один меш: геометрия в видеопамяти (VAO/VBO/EBO)
-// + текстура + базовый цвет (albedo). Модель состоит из списка мешей.
+// Mesh — один меш в видеопамяти (VAO/VBO/EBO) + текстура + базовый цвет.
+//
+// Вершины лежат в ЛОКАЛЬНОМ пространстве нода (bind-поза): мировое положение
+// задаётся матрицей нода (node → Model::node_globals) при отрисовке, а для
+// скинованных мешей — палитрой костей (bone_palette). Это позволяет анимировать
+// модель, не перезаписывая вершины. Процедурная геометрия (гоблин) грузится
+// сразу в мировых координатах: node = −1, матрица = единичная.
 // ---------------------------------------------------------------------------
 struct Mesh {
     GLuint vao = 0;             // Vertex Array Object: формат вершин
@@ -37,46 +27,63 @@ struct Mesh {
     glm::vec3 albedo{0.82f, 0.82f, 0.85f};  // базовый цвет без текстуры
     bool has_texture = false;
 
+    int node = -1;              // индекс нода в Model::nodes (−1 = мировые координаты)
+    bool skinned = false;       // true: вершины деформируются палитрой костей
+    std::vector<SceneBone> bones;         // кости этого меша (связь нод ↔ offset)
+    std::vector<glm::mat4> bone_palette;  // ТЕКУЩИЕ матрицы скиннинга (каждый кадр)
+
     // Отрисовка треугольников меша (шейдер настраивает вызывающая сторона).
     void draw() const;
 
-    // Освободить GL-буферы. Текстура принадлежит Model (texture_cache).
+    // Освободить GL-буферы. Текстура принадлежит Model.
     void destroy();
 };
 
-// Конвенция осей: вьюпорт Z-up (как Blender), glTF и большинство DCC — Y-up.
-// to_blender переводит точку/направление из Y-up в Z-up: (x, y, z) → (x, −z, y).
-// Применяется ПОСЛЕ нодовых трансформаций (поворот осей Blender лежит в них).
-inline glm::vec3 to_blender(const glm::vec3& p) {
-    return {p.x, -p.z, p.y};
-}
-
 // ---------------------------------------------------------------------------
-// Model — загруженная 3D-модель: список мешей, кэш текстур, габаритный ящик
-// (AABB — axis-aligned bounding box, минимальный параллелепипед по осям).
+// Model — загруженная 3D-модель: меши в видеопамяти, дерево нодов, клипы
+// анимаций, габаритный ящик (AABB).
 //
-// Импорт выполняет Assimp (OBJ/glTF/FBX/STL/PLY/COLLADA). Ключевые тонкости,
-// проверенные тестами (tests/uv_probe.cpp, render_test, orientation_test):
-//  - UV нормализованы к OpenGL (v=0 снизу) → текстуры грузим перевёрнутыми;
-//  - вершины мешей в локальном пространстве, поворот осей Blender (−90°X)
-//    лежит в корне дерева нодов → нодовые трансформации накапливаются.
+// Импорт отделён от ядра интерфейсом IModelLoader (model_loader.hpp):
+// load() получает нейтральный SceneData от загрузчика (сейчас AssimpLoader)
+// и строит из него GL-ресурсы. О форматах файлов и Assimp ядро не знает.
+//
+// Конвенции (контракт SceneData, проверяется тестами): мир Z-up, UV v=0
+// снизу, вершины в локальном пространстве, время анимаций в секундах.
+// Камеру и сетку загрузка НЕ трогает — это правило просмотрщика.
 // ---------------------------------------------------------------------------
 class Model {
 public:
     std::vector<Mesh> meshes;
-    std::unordered_map<std::string, GLuint> texture_cache;  // ссылка → GL-текстура
+    std::vector<GLuint> textures_gl;      // GL-текстуры по индексам SceneData::textures
     glm::vec3 aabb_min{0.0f};
     glm::vec3 aabb_max{0.0f};
-    std::string path;  // путь к файлу или имя процедурной модели
+    std::string path;                     // путь к файлу или имя процедурной модели
+
+    // Дерево нодов и анимации — нейтральные данные из SceneData.
+    std::vector<SceneNode> nodes;
+    int root = 0;
+    std::vector<SceneAnimation> clips;    // анимационные клипы модели
+    std::vector<glm::mat4> node_globals;  // ТЕКУЩИЕ глобальные матрицы нодов
+    AnimationPlayer player;               // состояние проигрывания (время, play/pause)
 
     bool empty() const { return meshes.empty(); }
 
     // Освободить все меши и текстуры, сбросить состояние.
     void clear();
 
-    // Загрузить модель с диска. false = ошибка (сообщение в stderr).
-    // Камеру и сетку НЕ трогает — это правило просмотрщика.
+    // Загрузить модель с диска через IModelLoader. false = ошибка (stderr).
     bool load(const std::string& file);
+
+    // Построить GL-ресурсы из нейтрального представления (после загрузки).
+    bool build_from_scene(SceneData&& scene);
+
+    // Пересчитать глобальные матрицы нодов и палитры костей для ТЕКУЩЕЙ позы.
+    // Вызывается каждый кадр после шага анимации (и один раз при загрузке).
+    void update_pose();
+
+    // Матрица модели для меша: скинованный → единичная (всё в палитре),
+    // иначе глобальная матрица его нода (или единичная для процедурных).
+    glm::mat4 mesh_transform(const Mesh& mesh) const;
 
     // Отрисовать все меши (шейдер настраивает Renderer).
     void draw() const;
@@ -87,21 +94,4 @@ public:
                        const std::vector<unsigned>& indices,
                        GLuint texture,
                        const glm::vec3& albedo);
-
-private:
-    // Рекурсивный обход дерева нодов с накоплением трансформаций.
-    void process_node(const aiNode* node, const aiScene* scene, const std::string& dir,
-                      const glm::mat4& parent);
-
-    // Конвертация одного меша Assimp: трансформация вершин/нормалей, to_blender,
-    // UV, материал и текстура; попутно расширяется AABB модели.
-    Mesh process_mesh(const aiMesh* mesh, const aiScene* scene, const std::string& dir,
-                      const glm::mat4& transform);
-
-    // Найти текстуру базового цвета материала (base color или diffuse).
-    GLuint load_material_texture(const aiMaterial* mat, const aiScene* scene, const std::string& dir);
-
-    // Разрешить ссылку на текстуру: embedded (GLB) или файл рядом с моделью.
-    // Результат кэшируется по строке ссылки.
-    GLuint resolve_texture(const aiScene* scene, const std::string& dir, const char* ref);
 };

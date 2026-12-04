@@ -7,6 +7,7 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 void Renderer::init() {
@@ -25,7 +26,6 @@ void Renderer::draw_scene(const OrbitCamera& cam, const Model& model, const Grid
     const float fov_y = 2.0f * std::atan((36.0f / aspect) / (2.0f * s.focal_mm));
     const glm::mat4 proj = glm::perspective(fov_y, aspect, 0.01f, cam.max_distance * 4.0f);
     const glm::mat4 view = cam.view();
-    const glm::mat4 model_mat(1.0f);  // модель уже в мировых координатах
 
     // --- Сетка (линии, без отсечения граней — линии не имеют «лица») ---
     if (s.show_grid) {
@@ -41,7 +41,6 @@ void Renderer::draw_scene(const OrbitCamera& cam, const Model& model, const Grid
     // --- Меши модели ---
     glPolygonMode(GL_FRONT_AND_BACK, s.wireframe ? GL_LINE : GL_FILL);
     mesh_shader_.use();
-    mesh_shader_.set_mat4("uModel", model_mat);
     mesh_shader_.set_mat4("uView", view);
     mesh_shader_.set_mat4("uProj", proj);
     mesh_shader_.set_vec3("uCamPos", cam.position());
@@ -56,6 +55,15 @@ void Renderer::draw_scene(const OrbitCamera& cam, const Model& model, const Grid
     mesh_shader_.set_int("uUseLighting", s.wireframe ? 0 : 1);
 
     for (const auto& mesh : model.meshes) {
+        // Матрица модели — на каждый меш: глобальная матрица его нода
+        // (для скинованных — единичная, деформация в палитре костей).
+        mesh_shader_.set_mat4("uModel", model.mesh_transform(mesh));
+        mesh_shader_.set_int("uSkinned", mesh.skinned ? 1 : 0);
+        if (mesh.skinned && !mesh.bone_palette.empty()) {
+            // Палитра костей этого меша — в uniform-массив uBones[0..N).
+            const int count = std::min(static_cast<int>(mesh.bone_palette.size()), kMaxBones);
+            mesh_shader_.set_mat4_array("uBones[0]", mesh.bone_palette.data(), count);
+        }
         mesh_shader_.set_vec3("uAlbedo", mesh.albedo);
         mesh_shader_.set_int("uHasTex", mesh.has_texture ? 1 : 0);
         mesh.draw();

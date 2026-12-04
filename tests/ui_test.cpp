@@ -1,8 +1,11 @@
 // Панель GlPanel: отрисовка в скрытое окно + FBO (подложка, акцент, текст),
 // hit-test ползунков и значения шкалы LENS (12 / 106 / 200 мм).
+// Нижняя панель анимаций: видна только с клипами, кнопка PLAY переключает
+// проигрывание, таймлайн перематывает время (drag).
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
+#include "animation.hpp"
 #include "gl_panel.hpp"
 #include "settings.hpp"
 
@@ -67,9 +70,46 @@ int main() {
     const float hi = ui.value_from_x(1, 800.0, W);
     std::printf("hit0=%d hit1=%d miss=%d mid=%.1f lo=%.1f hi=%.1f\n", hit0, hit1, miss, mid, lo, hi);
 
+    // --- Нижняя панель анимаций: привязываем плеер с одним клипом ---
+    std::vector<SceneAnimation> clips(1);
+    clips[0].name = "Test";
+    clips[0].duration = 2.0;
+    AnimationPlayer player;
+    player.set_clips(&clips);
+    ui.bind_animation(&player);
+    ui.draw(W, H, s);
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    int anim_bar = 0;
+    for (int y = 0; y < s.anim_bar_height; ++y) {  // GL: y=0 — низ экрана
+        for (int x = 0; x < W; ++x) {
+            const size_t i = (static_cast<size_t>(y) * W + x) * 4;
+            const int r = px[i], g = px[i + 1], b = px[i + 2];
+            if (std::abs(r - 28) > 6 || std::abs(g - 31) > 6 || std::abs(b - 36) > 6) ++anim_bar;
+        }
+    }
+    // Кнопка PLAY (индекс 0) и таймлайн (индекс 3) под курсором в нижней полосе.
+    const int hit_play = ui.hit_anim(50, H - 18, W, H);
+    const int hit_tl = ui.hit_anim(600, H - 18, W, H);
+    const int hit_anim_miss = ui.hit_anim(50, 100, W, H);  // выше полосы — мимо
+    // Клик по PLAY включает проигрывание.
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 50, H - 18, W, H, s);
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 50, H - 18, W, H, s);
+    const bool toggled = player.playing;
+    // Drag таймлайна: шкала 420..650 при W=800, длительность 2 с.
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 600, H - 18, W, H, s);
+    const float seek_press = static_cast<float>(player.time);  // (600-420)/230*2 ≈ 1.565
+    ui.on_cursor(500, H - 18, W, H, s);
+    const float seek_drag = static_cast<float>(player.time);   // (500-420)/230*2 ≈ 0.696
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 500, H - 18, W, H, s);
+    std::printf("anim_bar=%d hit_play=%d hit_tl=%d anim_miss=%d toggled=%d seek=%.3f/%.3f\n",
+                anim_bar, hit_play, hit_tl, hit_anim_miss, toggled, seek_press, seek_drag);
+
     const bool ok = bar > 10000 && accent > 50 && text > 50 &&
                     hit0 == 0 && hit1 == 1 && miss == -1 &&
-                    std::fabs(mid - 106.0f) < 0.5f && lo == 12.0f && hi == 200.0f;
+                    std::fabs(mid - 106.0f) < 0.5f && lo == 12.0f && hi == 200.0f &&
+                    anim_bar > 5000 && hit_play == 0 && hit_tl == 3 && hit_anim_miss == -1 &&
+                    toggled && std::fabs(seek_press - 1.565f) < 0.02f &&
+                    std::fabs(seek_drag - 0.696f) < 0.02f;
     std::printf(ok ? "PASS: панель и ползунки работают\n" : "FAIL: проблема с UI\n");
 
     ui.destroy();

@@ -63,7 +63,6 @@ int main(int argc, char** argv) {
 
     Shader shader(kVertexShader, kFragmentShader);
     shader.use();
-    shader.set_mat4("uModel", glm::mat4(1.0f));
     shader.set_mat4("uView", view);
     shader.set_mat4("uProj", proj);
     shader.set_vec3("uCamPos", glm::vec3(0, 3, 0));
@@ -71,6 +70,8 @@ int main(int argc, char** argv) {
     shader.set_int("uTex", 0);
     shader.set_int("uUseLighting", 0);
     for (const auto& mesh : model.meshes) {
+        // Вершины квада локальные; мировое положение — матрица нода.
+        shader.set_mat4("uModel", model.mesh_transform(mesh));
         shader.set_vec3("uAlbedo", mesh.albedo);
         shader.set_int("uHasTex", mesh.has_texture ? 1 : 0);
         mesh.draw();

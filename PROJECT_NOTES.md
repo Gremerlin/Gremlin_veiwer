@@ -2,10 +2,12 @@
 
 Просмотрщик 3D-моделей на C++17 / OpenGL 3.3 (GLFW + GLM + Assimp + stb).
 Цель — поведение и вид как в Blender: Z-up мир, навигация, гизмо, объектив в мм.
-Модели приходят из Blender (glTF/GLB и др.).
+Модели приходят из Blender (glTF/GLB и др.). Есть проигрывание анимаций
+(скелетных и нодовых) для FBX/GLB с панелью управления внизу окна.
 
-Дата среза: 2026-12-04 (архитектурный рефакторинг). Всё описанное ниже реализовано,
-собрано и проверено тестами (7/7 PASS). Точка отката до рефакторинга: коммит 319aa01.
+Дата среза: 2026-12-04 (изоляция загрузчика + анимации). Всё описанное ниже
+реализовано, собрано и проверено тестами (11/11 PASS). Точка отката до
+рефакторинга архитектуры: коммит 319aa01.
 
 ## Сборка и запуск
 
@@ -37,17 +39,21 @@ model-viewer/
 │   ├── settings.hpp          # Settings: все параметры + дефолты (plain data)
 │   ├── config.hpp            # Config: INI-парсер (key=value, [секции], #комментарии)
 │   ├── camera.hpp            # OrbitCamera: yaw/pitch/distance/target, Z-up
-│   ├── model.hpp             # Model/Mesh/Vertex: Assimp-импорт, AABB, to_blender
-│   ├── texture.hpp           # загрузка текстур (stb), embedded-текстуры GLB
+│   ├── scene_data.hpp        # IR: нейтральная сцена (ноды/меши/материалы/текстуры/анимации) + Vertex
+│   ├── model_loader.hpp      # IModelLoader: интерфейс загрузчика + фабрика (шов замены библиотеки)
+│   ├── assimp_loader.hpp     # AssimpLoader: единственное место знания об Assimp
+│   ├── model.hpp             # Model/Mesh: SceneData → GL-ресурсы, позы, палитры костей, AABB
+│   ├── animation.hpp         # AnimationPlayer: время/клипы/интерполяция ключей/оценка позы
+│   ├── texture.hpp           # загрузка текстур (stb): файлы/байты, сырые RGBA с переворотом
 │   ├── goblin.hpp            # build_goblin(Model&): процедурная голова
 │   ├── grid.hpp              # Grid: фиксированная сетка в XY (z=0)
-│   ├── renderer.hpp          # Renderer: фон, сетка, меши, свет (из Settings)
-│   ├── shader.hpp            # Shader: обёртка компиляции/линковки GLSL
-│   ├── shader_sources.hpp    # тексты GLSL (меш, линии, solid/textured для UI)
+│   ├── renderer.hpp          # Renderer: фон, сетка, меши, свет, GPU-скиннинг (из Settings)
+│   ├── shader.hpp            # Shader: обёртка компиляции/линковки GLSL (+ массив матриц)
+│   ├── shader_sources.hpp    # тексты GLSL (меш со скиннингом, линии, solid/textured для UI)
 │   ├── gizmo.hpp             # ViewGizmo: куб видов, пикинг, view_angles
-│   ├── ui_panel.hpp          # UiPanel: ИНТЕРФЕЙС панели (швы под GUI-библиотеку)
-│   ├── gl_panel.hpp          # GlPanel : UiPanel — самописная панель на OpenGL
-│   └── font.hpp              # font5x7: растровый шрифт + текстуры текста
+│   ├── ui_panel.hpp          # UiPanel: ИНТЕРФЕЙС панели (швы под GUI-библиотеку, bind_animation)
+│   ├── gl_panel.hpp          # GlPanel : UiPanel — самописная панель на OpenGL (верх + низ)
+│   └── font.hpp              # font5x7: растровый шрифт (весь заглавный латинский алфавит) + текстуры текста
 ├── src/                      # реализации (как делает) + main.cpp (~10 строк) + glad.c
 ├── scripts/fetch-cmake.sh    # скачивание портативного CMake
 ├── tools/                    # скачанные cmake/debs/sysroot (в git не попадают)
@@ -56,6 +62,9 @@ model-viewer/
 ```
 
 Ключевые швы для расширения:
+- **Библиотека импорта**: новый класс-наследник `IModelLoader` (model_loader.hpp),
+  выдающий `SceneData` по контракту; выбор реализации — фабрика
+  `create_model_loader()` (сейчас AssimpLoader). Ядро/рендер/анимации не меняются.
 - **GUI-библиотека**: новый класс-наследник `UiPanel` вместо `GlPanel`
   (выбор реализации — единственное место в `Application::init_modules`).
 - **Файл-менеджер/каталог моделей**: вызывает `Application::load_model(path)`.
@@ -64,14 +73,21 @@ model-viewer/
 ## Ключевые конвенции (важно не сломать)
 
 - **Мир вьюпорта Z-up** (как Blender): `OrbitCamera::world_up() = (0,0,1)`, сетка в XY.
-- **glTF — Y-up.** Конвертация `to_blender(p) = (x, -z, y)` в model.hpp применяется
-  ПОСЛЕ нодовых трансформаций.
+- **glTF — Y-up.** Конвертация осей `(x, y, z) → (x, −z, y)` выполняется в
+  загрузчике: синтетический корневой нод `__axis_yup_to_zup__` НАД деревом файла
+  (анимации не могут перезаписать конвертацию). Вершины мешей остаются в
+  локальном пространстве (bind-поза) — мировое положение задают матрицы нодов.
+- **Контракт SceneData** (scene_data.hpp): Z-up мир, UV v=0 снизу, текстуры —
+  байты (сжатые) или сырые RGBA строками сверху вниз, время анимаций в секундах.
 - **Assimp 5.4.3 (проверено эмпирически, tests/uv_probe.cpp):**
   - glTF-импортёр переворачивает V координат (`v → 1−v`) к OpenGL-конвенции;
-  - вершины мешей остаются в локальном пространстве, поворот осей Blender
-    (−90° вокруг X) лежит в `aiNode::mTransformation` корневого нода;
+  - поворот осей Blender (−90° вокруг X) лежит в `aiNode::mTransformation` корневого нода;
   - поэтому текстуры грузятся с `stbi_set_flip_vertically_on_load(1)`
-    (иначе всё вверх ногами), а нодовые трансформации обязательно накапливаются.
+    (иначе всё вверх ногами), а нодовые трансформации обязательно накапливаются;
+  - флаги постобработки: Triangulate, GenSmoothNormals, CalcTangentSpace,
+    ImproveCacheLocality, TransformUVCoords, LimitBoneWeights (4 кости на вершину).
+    НЕ добавлять PreTransformVertices/OptimizeGraph (ломают скиннинг);
+    JoinIdenticalVertices убран (склейка вершин ломает веса костей).
 - **Объектив как в Blender:** сенсор 36 мм, фокусное `focal_mm` (12–200, дефолт 50).
   `fov_y = 2·atan((36/aspect)/(2·f))`. Гизмо использует тот же объектив (аспект 1).
 - **Цвета осей Blender:** X красный (0.91,0.26,0.35), Y зелёный (0.38,0.78,0.33),
@@ -132,6 +148,29 @@ model-viewer/
     - тесты встроены в CMake/CTest (таргеты линкуют viewer_lib), добавлен
       config_test; ui_test переведён на GlPanel+Settings (проверки те же);
     - весь код прокомментирован по-русски учебным языком.
+12. **Изоляция загрузчика + анимации FBX/GLB (2026-12-04)**:
+    - импорт отделён от ядра: `SceneData` (нейтральный IR, scene_data.hpp) +
+      `IModelLoader` (model_loader.hpp, отдельный файл с подробными комментариями)
+      + `AssimpLoader` (assimp_loader.hpp/.cpp — весь Assimp-код переехал туда);
+      `Model` строит GL-ресурсы из SceneData; texture.cpp больше не знает Assimp
+      (сырые RGBA грузятся через upload_rgba_flipped);
+    - вершины больше НЕ запекаются в мировые координаты: меш хранит индекс нода,
+      Renderer задаёт uModel на каждый меш (model.mesh_transform); скинованные
+      меши рисуются с единичной uModel и палитрой костей;
+    - GPU-скиннинг: Vertex + ivec4 bones/vec4 weights (атрибуты 3/4), в VS
+      палитра `uBones[128]` (kMaxBones), матрица кости = global(нод) × offset;
+      интерполяция ключей: lerp позиция/масштаб, slerp поворот (animation.cpp);
+    - `AnimationPlayer` (animation.hpp/.cpp): клипы, время, play/pause, скорость,
+      loop, seek, prev/next; `Model::update_pose()` каждый кадр пересчитывает
+      глобальные матрицы нодов и палитры; dt в Application::frame (clamp 0.1 с);
+    - нижняя панель анимаций на GlPanel (видна только при наличии клипов):
+      PLAY/PAUSE, PREV/NEXT, таймлайн с перемоткой, время/длительность;
+      UiPanel получил `bind_animation(AnimationPlayer*)`; пробел — play/pause;
+    - шрифт font5x7 дополнен до полного заглавного латинского алфавита + '/';
+    - конфиг: секция [animation] (autoplay/speed/loop) + panel.anim_bar_height;
+    - новые тесты: loader_test (контракт IR, без GL), animation_test (нодовая
+      анимация + тайминг, скиннинг двух костей; ассеты make_test_anim.py),
+      ui_test расширен проверками нижней панели. Итого 11/11 PASS.
 
 ## Управление (текущее)
 
@@ -143,6 +182,8 @@ model-viewer/
 | Панорама | ПКМ или Shift+ЛКМ |
 | Зум | колесо |
 | Заполняющий свет / объектив | ползунки FILL / LENS сверху |
+| Анимации: play/pause | Пробел или кнопка PLAY/PAUSE внизу окна |
+| Анимации: перемотка / выбор клипа | таймлайн / PREV-NEXT на нижней панели |
 | Сетка / каркас / вписать / сброс / выход | G / W / F / R / Esc |
 
 ## Тесты (tests/, все offscreen, скрытое GLFW-окно + FBO)
@@ -152,6 +193,8 @@ model-viewer/
 python3 tests/make_test_glb.py tests/test_quad.glb        # квад + embedded PNG (верх красный/низ синий)
 python3 tests/make_test_pillar.py yup tests/test_pillar_yup.glb
 python3 tests/make_test_pillar.py blender tests/test_pillar_blender.glb  # корень повёрнут −90°X
+python3 tests/make_test_anim.py node tests/test_anim_node.glb   # куб: translation (0,0,0)→(0,2,0) за 1 с
+python3 tests/make_test_anim.py skin tests/test_anim_skin.glb   # квад, 2 кости: правая половина поднимается
 ```
 
 Сборка и запуск — через CMake/CTest (тесты линкуют viewer_lib, ассеты передаются
@@ -164,19 +207,28 @@ python3 tests/make_test_pillar.py blender tests/test_pillar_blender.glb  # ко�
 - `render_test test_quad.glb` — ориентация текстуры: верх экрана красный, низ синий.
 - `orientation_test <pillar.glb>` — AABB: колонна стоит вдоль Z (два теста: yup и blender).
 - `gizmo_test` — отрисовка гизмо, цветные оси, пикинг, выравнивание Top/Bottom (screen right = +X).
-- `ui_test` — панель (GlPanel), ползунки, hit-test, значения шкалы LENS (12/106/200).
+- `ui_test` — панель (GlPanel): ползунки, hit-test, значения LENS (12/106/200);
+  нижняя панель анимаций: видимость с клипами, PLAY переключает, таймлайн перематывает.
 - `config_test` — INI-парсер: значения, типы, дефолты, отсутствующий файл (без GL).
+- `loader_test <glb> quad|pillar` — контракт загрузчика (без GL): структура SceneData,
+  материал/текстура/UV; Z-up мир после обхода нодов.
+- `animation_test <glb> node|skin` — анимации (без GL): нодовая translation + тайминг
+  плеера (update/loop/seek); скиннинг: палитра костей двигает правую половину квада.
 
-Все тесты на момент среза: 7/7 PASS.
+Все тесты на момент среза: 11/11 PASS.
 
 ## Известные ограничения / возможные следующие шаги
 
 - Питч ограничен ±89° (lookAt вырождается на ±90°); Top/Bottom — почти отвес, не математически точный.
 - Одна текстура на меш (base color/diffuse); нет normal/roughness/metallic карт, нет PBR.
-- Нет скиннинга/анимаций, morph-таргетов; нодовые трансформации применяются статически.
-- UI минимальный: шрифт 5x7 только латиница/цифры (подписи FILL/LENS), нет кириллицы;
-  ползунки не масштабируются под узкие окна (блоки фиксированной ширины ~340 px).
-  Высота панели и диапазоны ползунков настраиваются в viewer.ini; замена на
+- Анимации: скелетные (GPU-скиннинг, ≤128 костей на меш — kMaxBones) и нодовые;
+  morph-таргеты (shape keys) НЕ поддерживаются; интерполяция только линейная
+  (aiAnimBehaviour CONSTANT/LINEAR); блендинга клипов и IK нет; отрицательный
+  масштаб (зеркалирование) в decompose не поддерживается.
+- UI минимальный: шрифт 5x7 — заглавная латиница/цифры (имена клипов приводятся
+  к верхнему регистру и обрезаются до 18 символов), кириллицы нет; ползунки не
+  масштабируются под узкие окна (блоки фиксированной ширины ~340 px).
+  Высота панелей и диапазоны ползунков настраиваются в viewer.ini; замена на
   GUI-библиотеку — через интерфейс UiPanel (пока не реализована).
 - Координаты мыши (window) и фреймбуфера считаются 1:1 — на HiDPI может разъезжаться.
 - Кэш текстур по строке ссылки (`*0` и т.п.); повторные загрузки модели пересоздают GL-ресурсы.

@@ -24,6 +24,8 @@ public:
 
     // Передать uniform-переменные (имя должно совпадать с объявлением в GLSL).
     void set_mat4(const char* name, const glm::mat4& m) const;
+    // Массив матриц (например, палитра костей "uBones[0]"): count элементов.
+    void set_mat4_array(const char* name, const glm::mat4* m, int count) const;
     void set_vec3(const char* name, const glm::vec3& v) const;
     void set_int(const char* name, int v) const;
     void set_float(const char* name, float v) const;

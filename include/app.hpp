@@ -102,4 +102,5 @@ private:
 
     int width_ = 1280, height_ = 720;     // размер фреймбуфера, px
     std::string pending_file_;            // отложенная загрузка из drop-колбэка
+    double last_frame_time_ = 0.0;        // время прошлого кадра (dt для анимаций)
 };

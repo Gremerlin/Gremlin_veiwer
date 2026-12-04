@@ -15,6 +15,11 @@ void Shader::set_mat4(const char* name, const glm::mat4& m) const {
     glUniformMatrix4fv(glGetUniformLocation(id, name), 1, GL_FALSE, glm::value_ptr(m));
 }
 
+void Shader::set_mat4_array(const char* name, const glm::mat4* m, int count) const {
+    if (count <= 0) return;
+    glUniformMatrix4fv(glGetUniformLocation(id, name), count, GL_FALSE, glm::value_ptr(m[0]));
+}
+
 void Shader::set_vec3(const char* name, const glm::vec3& v) const {
     glUniform3fv(glGetUniformLocation(id, name), 1, glm::value_ptr(v));
 }

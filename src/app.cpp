@@ -41,6 +41,7 @@ int Application::run(int argc, char** argv) {
     init_modules();
     init_scene(argc, argv);
 
+    last_frame_time_ = glfwGetTime();
     while (!glfwWindowShouldClose(window_)) {
         frame();
     }
@@ -77,6 +78,8 @@ void Application::init_modules() {
     // выбирается конкретная реализация (самописный OpenGL).
     panel_ = std::make_unique<GlPanel>();
     panel_->init();
+    // Панель управляет проигрыванием анимаций модели (нижняя полоса).
+    panel_->bind_animation(&model_.player);
     cursor_arrow_ = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
     cursor_hand_ = glfwCreateStandardCursor(GLFW_HAND_CURSOR);
 }
@@ -130,6 +133,16 @@ void Application::frame() {
         pending_file_.clear();
     }
 
+    // Шаг анимаций модели: dt от прошлого кадра (clamp — защита от скачка
+    // после сворачивания окна/паузы). Затем пересчёт позы (ноды + кости).
+    const double now = glfwGetTime();
+    const double dt = std::min(now - last_frame_time_, 0.1);
+    last_frame_time_ = now;
+    if (model_.player.playing) {
+        model_.player.update(dt);
+    }
+    model_.update_pose();
+
     update_view_anim();
 
     renderer_.draw_scene(camera_, model_, grid_, settings_, width_, height_);
@@ -159,8 +172,16 @@ bool Application::load_model(const std::string& file) {
     if (!model_.load(file)) {
         return false;
     }
+    // Параметры проигрывания — из конфига; камера и сетка не трогаются.
+    model_.player.speed = settings_.anim_speed;
+    model_.player.loop = settings_.anim_loop;
+    model_.player.playing = settings_.anim_autoplay && model_.player.has_clips();
     set_title(file);
     std::cout << "Загружено: " << file << std::endl;
+    if (model_.player.has_clips()) {
+        std::cout << "Анимаций: " << model_.clips.size()
+                  << " (пробел — play/pause, панель внизу окна)" << std::endl;
+    }
     return true;
 }
 
@@ -297,6 +318,7 @@ void Application::on_key(int key, int action) {
     if (key == GLFW_KEY_W) settings_.wireframe = !settings_.wireframe;
     if (key == GLFW_KEY_G) settings_.show_grid = !settings_.show_grid;
     if (key == GLFW_KEY_F || key == GLFW_KEY_R) fit_camera();
+    if (key == GLFW_KEY_SPACE) model_.player.toggle_play();  // анимации: play/pause
 }
 
 void Application::on_drop(const char* path) {
