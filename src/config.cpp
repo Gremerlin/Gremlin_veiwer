@@ -125,10 +125,14 @@ void Config::apply(Settings& s) const {
     s.gizmo_margin = get_int("gizmo", "margin", s.gizmo_margin);
     s.gizmo_top_margin = get_int("gizmo", "top_margin", s.gizmo_top_margin);
 
+    s.panel_backend = get_string("panel", "backend", s.panel_backend);
     s.bar_height = get_int("panel", "bar_height", s.bar_height);
     s.fill_min = get_float("panel", "fill_min", s.fill_min);
     s.fill_max = get_float("panel", "fill_max", s.fill_max);
     s.lens_min = get_float("panel", "lens_min", s.lens_min);
     s.lens_max = get_float("panel", "lens_max", s.lens_max);
     s.anim_bar_height = get_int("panel", "anim_bar_height", s.anim_bar_height);
+
+    s.imgui_font_path = get_string("imgui", "font_path", s.imgui_font_path);
+    s.imgui_font_size = get_float("imgui", "font_size", s.imgui_font_size);
 }

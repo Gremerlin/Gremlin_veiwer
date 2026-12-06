@@ -14,6 +14,35 @@ if(NOT STB_INCLUDE_DIR)
 endif()
 
 # ---------------------------------------------------------------------------
+# Dear ImGui — сторонняя GUI-библиотека (панель управления, реализация
+# ImGuiPanel). Исходники лежат в tools/imgui и в git не попадают;
+# скачиваются один раз скриптом: ./scripts/fetch-imgui.sh
+# OpenGL3-бэкенд использует СВОЙ встроенный мини-загрузчик GL
+# (imgui_impl_opengl3_loader.h) — он не конфликтует с нашим glad.
+# ---------------------------------------------------------------------------
+set(IMGUI_DIR ${CMAKE_CURRENT_SOURCE_DIR}/tools/imgui)
+if(NOT EXISTS ${IMGUI_DIR}/imgui.h)
+  message(FATAL_ERROR "Dear ImGui не найден в tools/imgui. Скачайте: ./scripts/fetch-imgui.sh")
+endif()
+
+add_library(imgui STATIC
+  ${IMGUI_DIR}/imgui.cpp
+  ${IMGUI_DIR}/imgui_draw.cpp
+  ${IMGUI_DIR}/imgui_tables.cpp
+  ${IMGUI_DIR}/imgui_widgets.cpp
+  ${IMGUI_DIR}/backends/imgui_impl_glfw.cpp
+  ${IMGUI_DIR}/backends/imgui_impl_opengl3.cpp
+)
+target_include_directories(imgui PUBLIC ${IMGUI_DIR} ${IMGUI_DIR}/backends)
+# GLFW_INCLUDE_NONE: glfw3.h не тянет системный GL/gl.h (как и в viewer_lib).
+target_compile_definitions(imgui PUBLIC GLFW_INCLUDE_NONE)
+target_link_libraries(imgui PUBLIC glfw)
+if(UNIX AND NOT APPLE)
+  # Встроенный GL-загрузчик бэкенда ищет функции через dlsym/libGL.
+  target_link_libraries(imgui PUBLIC dl)
+endif()
+
+# ---------------------------------------------------------------------------
 # viewer_lib — статическая библиотека со всеми модулями просмотрщика.
 # Приложение и тесты линкуют её, поэтому тесты проверяют тот же код,
 # который работает в приложении. PUBLIC-настройки (include-пути, определения)
@@ -31,6 +60,7 @@ add_library(viewer_lib STATIC
   src/glad.c
   src/goblin.cpp
   src/grid.cpp
+  src/imgui_panel.cpp
   src/model.cpp
   src/renderer.cpp
   src/shader.cpp
@@ -46,6 +76,7 @@ target_link_libraries(viewer_lib PUBLIC
   glfw
   glm::glm
   assimp::assimp
+  imgui
 )
 
 if(UNIX AND NOT APPLE)
@@ -90,6 +121,12 @@ if(BUILD_TESTING)
   add_executable(ui_test tests/ui_test.cpp)
   target_link_libraries(ui_test PRIVATE viewer_lib)
   add_test(NAME ui_test COMMAND ui_test)
+
+  # Панель на Dear ImGui (ImGuiPanel): отрисовка полос, захват ввода,
+  # перетаскивание ползунка LENS, кириллица шрифта, нижняя полоса анимаций.
+  add_executable(imgui_panel_test tests/imgui_panel_test.cpp)
+  target_link_libraries(imgui_panel_test PRIVATE viewer_lib)
+  add_test(NAME imgui_panel_test COMMAND imgui_panel_test)
 
   add_executable(config_test tests/config_test.cpp)
   target_link_libraries(config_test PRIVATE viewer_lib)

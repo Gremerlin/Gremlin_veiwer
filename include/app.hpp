@@ -27,8 +27,9 @@
 //   - сетка фиксированного размера из конфига;
 //   - вписывание камеры — только при старте (fit_on_start) и по F/R.
 //
-// Точки расширения: панель — через интерфейс UiPanel (можно подключить
-// GUI-библиотеку); файл-менеджер/каталог в будущем вызывает load_model.
+// Точки расширения: панель — через интерфейс UiPanel (реализации GlPanel
+// и ImGuiPanel, выбор ключом panel.backend в конфиге); файл-менеджер/каталог
+// в будущем вызывает load_model.
 // ---------------------------------------------------------------------------
 class Application {
 public:
@@ -47,8 +48,8 @@ private:
 
     // --- этапы жизненного цикла ---
     bool init_window();                       // GLFW + OpenGL-контекст + glad
-    void init_modules();                      // шейдеры, гизмо, панель, курсоры
-    void init_scene(int argc, char** argv);   // конфиг, стартовая модель, камера, сетка
+    void init_modules();                      // шейдеры, гизмо, панель (выбор по конфигу), курсоры
+    void init_scene(int argc, char** argv);   // стартовая модель, камера, сетка (конфиг уже прочитан)
     void frame();                             // один кадр: события ввода → анимация → рендер
     void shutdown();                          // освобождение ресурсов в порядке создания
 
@@ -85,8 +86,11 @@ private:
     Grid grid_;
     Renderer renderer_;
     ViewGizmo gizmo_;
-    std::unique_ptr<UiPanel> panel_;  // реализация панели (сейчас GlPanel)
+    // Реализация панели выбирается в init_modules ключом panel.backend
+    // из конфига: "imgui" — ImGuiPanel (Dear ImGui), "gl" — GlPanel.
+    std::unique_ptr<UiPanel> panel_;
     ViewAnim anim_;
+    std::string config_dir_;     // папка конфиг-файла (для default_model)
 
     GLFWcursor* cursor_arrow_ = nullptr;
     GLFWcursor* cursor_hand_ = nullptr;

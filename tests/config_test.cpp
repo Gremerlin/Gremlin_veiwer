@@ -24,7 +24,11 @@ int main() {
                "[model]\n"
                "default_model = ../assets/head.glb\n"
                "[panel]\n"
-               "lens_max = 300\n";
+               "lens_max = 300\n"
+               "backend = gl\n"
+               "[imgui]\n"
+               "font_size = 20\n"
+               "font_path = /tmp/some_font.ttf\n";
     }
 
     Config cfg;
@@ -38,6 +42,9 @@ int main() {
     ok = ok && s.background == glm::vec3(0.5f, 0.6f, 0.7f);
     ok = ok && near(s.grid_size, 25.0f) && near(s.fill_intensity, 1.25f);
     ok = ok && s.default_model == "../assets/head.glb" && near(s.lens_max, 300.0f);
+    // Выбор реализации панели и оформление ImGui.
+    ok = ok && s.panel_backend == "gl";
+    ok = ok && near(s.imgui_font_size, 20.0f) && s.imgui_font_path == "/tmp/some_font.ttf";
     // Отсутствующие ключи сохраняют дефолты Settings.
     ok = ok && near(s.ambient, 0.18f) && s.grid_divisions == 20 && s.show_grid;
     // Относительный путь разрешается от папки конфига.
@@ -49,6 +56,8 @@ int main() {
     Settings d;
     missing.apply(d);
     ok = ok && near(d.focal_mm, 50.0f) && d.fit_on_start;
+    // Дефолты новых ключей: панель ImGui, шрифт 16 px.
+    ok = ok && d.panel_backend == "imgui" && near(d.imgui_font_size, 16.0f);
 
     std::remove(path);
     std::printf(ok ? "PASS: конфиг читается, дефолты сохраняются\n"

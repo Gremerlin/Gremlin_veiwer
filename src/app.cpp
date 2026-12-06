@@ -2,6 +2,7 @@
 #include "config.hpp"
 #include "gl_panel.hpp"
 #include "goblin.hpp"
+#include "imgui_panel.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -20,6 +21,14 @@ int Application::run(int argc, char** argv) {
         glfwTerminate();
         return 1;
     }
+
+    // Конфиг читаем ДО создания модулей: ключ panel.backend выбирает
+    // реализацию панели (GlPanel или ImGuiPanel) в init_modules.
+    // Нет файла/ключа — работают дефолты Settings.
+    Config cfg;
+    cfg.load("config/viewer.ini");
+    cfg.apply(settings_);
+    config_dir_ = cfg.dir();
 
     // Колбэки GLFW — статические функции; экземпляр Application они получают
     // через user pointer окна. Так обходимся без глобальных переменных.
@@ -74,9 +83,18 @@ bool Application::init_window() {
 void Application::init_modules() {
     renderer_.init();
     gizmo_.init();
-    // Панель создаётся через интерфейс: здесь единственное место, где
-    // выбирается конкретная реализация (самописный OpenGL).
-    panel_ = std::make_unique<GlPanel>();
+    // Панель создаётся через интерфейс UiPanel: здесь единственное место,
+    // где выбирается реализация — ключом panel.backend из конфига.
+    // "gl" — старая самописная панель; "imgui" (дефолт) — Dear ImGui.
+    if (settings_.panel_backend == "gl") {
+        panel_ = std::make_unique<GlPanel>();
+    } else {
+        if (settings_.panel_backend != "imgui") {
+            std::cerr << "Неизвестный panel.backend = '" << settings_.panel_backend
+                      << "', использую imgui.\n";
+        }
+        panel_ = std::make_unique<ImGuiPanel>(window_);
+    }
     panel_->init();
     // Панель управляет проигрыванием анимаций модели (нижняя полоса).
     panel_->bind_animation(&model_.player);
@@ -85,10 +103,7 @@ void Application::init_modules() {
 }
 
 void Application::init_scene(int argc, char** argv) {
-    // Конфиг необязателен: нет файла/ключа — работают дефолты Settings.
-    Config cfg;
-    cfg.load("config/viewer.ini");
-    cfg.apply(settings_);
+    // Конфиг уже прочитан в run() до создания модулей (settings_ заполнены).
 
     // Приоритет стартовой модели: аргумент запуска > default_model > гоблин.
     std::string file;
@@ -97,7 +112,7 @@ void Application::init_scene(int argc, char** argv) {
     } else if (!settings_.default_model.empty()) {
         const std::string& p = settings_.default_model;
         // Относительный путь разрешаем от папки конфиг-файла.
-        file = (p[0] == '/') ? p : cfg.dir() + "/" + p;
+        file = (p[0] == '/') ? p : config_dir_ + "/" + p;
     }
     const bool loaded = !file.empty() && load_model(file);
     if (!loaded) {
@@ -309,11 +324,17 @@ void Application::on_mouse_button(int button, int action, int mods) {
 }
 
 void Application::on_scroll(double yoff) {
+    // Панель может забрать колесо себе (например, прокрутка окна ImGui) —
+    // тогда зум камеры не делаем. GlPanel колесо не использует (дефолт false).
+    if (panel_->on_scroll(yoff)) return;
     camera_.zoom(static_cast<float>(yoff));
 }
 
 void Application::on_key(int key, int action) {
     if (action != GLFW_PRESS) return;
+    // Панель удерживает клавиатуру (ввод текста в поле GUI) — горячие клавиши
+    // не срабатывают, чтобы не мешать печати. У GlPanel всегда false.
+    if (panel_->wants_keyboard()) return;
     if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(window_, GLFW_TRUE);
     if (key == GLFW_KEY_W) settings_.wireframe = !settings_.wireframe;
     if (key == GLFW_KEY_G) settings_.show_grid = !settings_.show_grid;

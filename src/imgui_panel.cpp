@@ -1,0 +1,224 @@
+#include "imgui_panel.hpp"
+
+#include <glad/glad.h>
+#include <GLFW/glfw3.h>
+
+#include "imgui.h"
+#include "imgui_impl_glfw.h"
+#include "imgui_impl_opengl3.h"
+
+#include "animation.hpp"
+#include "settings.hpp"
+
+#include <iostream>
+
+namespace {
+
+// Имена окон-полос. Префикс "##" скрывает имя из заголовка (заголовка и так
+// нет), но позволяет находить окно по имени (ImGui::FindWindowByName) —
+// этим пользуется offscreen-тест imgui_panel_test.
+constexpr const char* kTopBarName  = "##viewer_top_bar";
+constexpr const char* kAnimBarName = "##viewer_anim_bar";
+
+// Флаги окна «полоса, приклеенная к краю окна приложения»: без заголовка,
+// без перемещения/resize/сворачивания, без прокрутки, без сохранения позиции.
+constexpr ImGuiWindowFlags kBarFlags =
+    ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
+    ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+    ImGuiWindowFlags_NoSavedSettings;
+
+}  // namespace
+
+// ---------------------------------------------------------------------------
+// Жизненный цикл
+// ---------------------------------------------------------------------------
+
+ImGuiPanel::ImGuiPanel(GLFWwindow* window) : window_(window) {}
+
+void ImGuiPanel::init() {
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    // Не писать imgui.ini в рабочую папку: позиции полос заданы кодом жёстко.
+    io.IniFilename = nullptr;
+    // Курсором управляет Application (стрелка/рука через hover()) — запрещаем
+    // бэкенду менять курсор, чтобы он не спорил с приложением.
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+
+    // Тёмная тема, близкая к прежним полосам просмотрщика.
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 0.0f;     // полосы прямоугольные, как у GlPanel
+    style.WindowBorderSize = 0.0f;
+    style.FrameRounding = 3.0f;      // лёгкое скругление ползунков/кнопок
+    style.WindowPadding = ImVec2(8.0f, 6.0f);
+    style.ItemSpacing = ImVec2(8.0f, 4.0f);
+
+    // Бэкенды: GLFW — ввод (install_callbacks = true: свои колбэки цепочкой
+    // к колбэкам Application), OpenGL3 — отрисовка поверх сцены (GL 3.3 core).
+    ImGui_ImplGlfw_InitForOpenGL(window_, true);
+    ImGui_ImplOpenGL3_Init("#version 330");
+    initialized_ = true;
+}
+
+void ImGuiPanel::destroy() {
+    if (!initialized_) return;
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();  // восстанавливает прежние колбэки GLFW (Application)
+    ImGui::DestroyContext();
+    initialized_ = false;
+    font_ready_ = false;
+}
+
+// ---------------------------------------------------------------------------
+// Отрисовка (вызывается каждый кадр поверх сцены и гизмо)
+// ---------------------------------------------------------------------------
+
+void ImGuiPanel::setup_font(const Settings& s) {
+    ImGuiIO& io = ImGui::GetIO();
+    // Диапазон глифов: базовая латиница + кириллица (русский алфавит).
+    const ImWchar* ranges = io.Fonts->GetGlyphRangesCyrillic();
+    ImFont* font = nullptr;
+    if (!s.imgui_font_path.empty()) {
+        font = io.Fonts->AddFontFromFileTTF(s.imgui_font_path.c_str(),
+                                            s.imgui_font_size, nullptr, ranges);
+        if (!font) {
+            std::cerr << "ImGui: не удалось загрузить шрифт '" << s.imgui_font_path
+                      << "', использую встроенный (только латиница).\n";
+        }
+    }
+    // Путь пустой или файл не открылся — встроенный шрифт (латиница).
+    if (!font) {
+        io.Fonts->AddFontDefault();
+    }
+}
+
+void ImGuiPanel::draw(int fb_w, int fb_h, Settings& s) {
+    // Шрифт грузится один раз: атлас текстуры строится при первом NewFrame.
+    if (!font_ready_) {
+        setup_font(s);
+        font_ready_ = true;
+    }
+
+    // Стандартный цикл кадра ImGui: бэкенды обновляют ввод/время →
+    // описываем виджеты → Render собирает команды → бэкенд рисует их в GL.
+    ImGui_ImplOpenGL3_NewFrame();
+    ImGui_ImplGlfw_NewFrame();
+    ImGui::NewFrame();
+
+    draw_top_bar(fb_w, s);
+    if (player_ && player_->has_clips()) {
+        draw_anim_bar(fb_w, fb_h);
+    }
+
+    ImGui::Render();
+    ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+}
+
+void ImGuiPanel::draw_top_bar(int fb_w, Settings& s) {
+    // Полоса вдоль всего верхнего края; высота (0) — автоматически по содержимому.
+    ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+    ImGui::SetNextWindowSize(ImVec2(static_cast<float>(fb_w), 0.0f));
+    ImGui::Begin(kTopBarName, nullptr, kBarFlags);
+
+    // FILL — интенсивность заполняющего света. SliderFloat читает и пишет
+    // значение прямо в Settings (единый источник правды, как у GlPanel).
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("FILL");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(180.0f);
+    ImGui::SliderFloat("##fill", &s.fill_intensity, s.fill_min, s.fill_max, "%.2f");
+
+    // LENS — фокусное расстояние объектива в мм (сенсор 36 мм, как в Blender).
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("LENS");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(180.0f);
+    ImGui::SliderFloat("##lens", &s.focal_mm, s.lens_min, s.lens_max, "%.0f mm");
+
+    ImGui::End();
+}
+
+void ImGuiPanel::draw_anim_bar(int fb_w, int fb_h) {
+    // Полоса вдоль всего нижнего края: якорь — левый НИЖНИЙ угол окна
+    // (pivot 0,1), высота автоматически по содержимому.
+    ImGui::SetNextWindowPos(ImVec2(0.0f, static_cast<float>(fb_h)),
+                            ImGuiCond_Always, ImVec2(0.0f, 1.0f));
+    ImGui::SetNextWindowSize(ImVec2(static_cast<float>(fb_w), 0.0f));
+    ImGui::Begin(kAnimBarName, nullptr, kBarFlags);
+
+    // PLAY/PAUSE — переключение проигрывания (то же, что пробел).
+    if (ImGui::Button(player_->playing ? "PAUSE" : "PLAY")) {
+        player_->toggle_play();
+    }
+    ImGui::SameLine();
+    // PREV/NEXT — переключение клипов по кругу (время сбрасывается в 0).
+    if (ImGui::Button("PREV")) player_->prev_clip();
+    ImGui::SameLine();
+    if (ImGui::Button("NEXT")) player_->next_clip();
+
+    // Таймлайн: перемотка перетаскиванием (seek сам ограничивает время).
+    const SceneAnimation* clip = player_->clip();
+    const float duration = clip ? static_cast<float>(clip->duration) : 0.0f;
+    if (duration > 0.0f) {
+        ImGui::SameLine();
+        float t = static_cast<float>(player_->time);
+        ImGui::SetNextItemWidth(240.0f);
+        if (ImGui::SliderFloat("##timeline", &t, 0.0f, duration, "%.2f s")) {
+            player_->seek(t);
+        }
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%.2f / %.2f s", player_->time, duration);
+    }
+
+    // Имя текущего клипа: в ImGui доступна кириллица (у GlPanel шрифт 5x7
+    // знал только заглавную латиницу, имена обрезались до 18 символов).
+    if (clip && !clip->name.empty()) {
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted(clip->name.c_str());
+    }
+
+    ImGui::End();
+}
+
+// ---------------------------------------------------------------------------
+// Захват ввода: события получает бэкенд ImGui через свои колбэки GLFW,
+// эти методы лишь сообщают приложению, забрал ли ImGui событие себе.
+// ---------------------------------------------------------------------------
+
+bool ImGuiPanel::on_cursor(double, double, int, int, Settings&) {
+    // Курсор над окном ImGui (или тащится его виджет) — сцена не вращается.
+    return ImGui::GetIO().WantCaptureMouse;
+}
+
+bool ImGuiPanel::on_mouse_button(int, int, double, double, int, int, Settings&) {
+    return ImGui::GetIO().WantCaptureMouse;
+}
+
+bool ImGuiPanel::on_scroll(double) {
+    // Колесо над окном ImGui — прокрутка его содержимого, а не зум камеры.
+    return ImGui::GetIO().WantCaptureMouse;
+}
+
+bool ImGuiPanel::wants_keyboard() const {
+    // Идёт ввод текста в поле ImGui — горячие клавиши приложения молчат.
+    return ImGui::GetIO().WantCaptureKeyboard;
+}
+
+bool ImGuiPanel::update_hover(double, double, int, int) {
+    // Захват мыши пересчитывается каждый кадр (NewFrame). Сообщаем приложению
+    // о СМЕНЕ состояния (курсор вошёл/вышел из полосы) — оно обновит форму
+    // курсора. Постоянный опрос — через hover().
+    const bool now = ImGui::GetIO().WantCaptureMouse;
+    const bool changed = now != last_capture_;
+    last_capture_ = now;
+    return changed;
+}
+
+bool ImGuiPanel::hover() const {
+    return ImGui::GetIO().WantCaptureMouse;
+}

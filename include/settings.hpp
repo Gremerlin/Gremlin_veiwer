@@ -54,11 +54,21 @@ struct Settings {
     int gizmo_margin = 12;           // отступ от правого края
     int gizmo_top_margin = 48;       // отступ сверху (под панелью)
 
-    // [panel] — верхняя панель ползунков
+    // [panel] — панель управления (общие параметры для обеих реализаций)
+    // Какой реализацией рисовать интерфейс (выбор в Application::init_modules):
+    //   "imgui" — Dear ImGui (ImGuiPanel): кириллица, стандартные виджеты;
+    //   "gl"    — старая самописная панель (GlPanel): шрифт 5x7, латиница.
+    std::string panel_backend = "imgui";
     int bar_height = 36;             // высота полосы, px
     float fill_min = 0.0f;           // диапазон ползунка FILL
     float fill_max = 2.0f;
     float lens_min = 12.0f;          // диапазон ползунка LENS, мм
     float lens_max = 200.0f;
     int anim_bar_height = 36;        // высота НИЖНЕЙ панели анимаций, px
+
+    // [imgui] — оформление Dear ImGui (только при panel_backend = "imgui")
+    // TTF-шрифт с кириллицей. Если файла нет — встроенный шрифт ImGui
+    // (латиница), о чём программа предупреждает в консоль.
+    std::string imgui_font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+    float imgui_font_size = 16.0f;   // размер шрифта, px
 };
