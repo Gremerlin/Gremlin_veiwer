@@ -31,7 +31,10 @@ int main() {
                "font_path = /tmp/some_font.ttf\n"
                "[uv]\n"
                "line_color = 0.1, 0.2, 0.3\n"
-               "fill_percent = 75\n";
+               "fill_percent = 75\n"
+               "[filemanager]\n"
+               "dir_color = 0.4, 0.5, 0.6\n"
+               "start_dir = /tmp/models\n";
     }
 
     Config cfg;
@@ -50,6 +53,8 @@ int main() {
     ok = ok && near(s.imgui_font_size, 20.0f) && s.imgui_font_path == "/tmp/some_font.ttf";
     // Сцена UV-развёртки: цвета и процент заполнения.
     ok = ok && s.uv_line_color == glm::vec3(0.1f, 0.2f, 0.3f) && near(s.uv_fill_percent, 75.0f);
+    // Сцена-файл-менеджер: цвета и стартовый каталог.
+    ok = ok && s.fm_dir_color == glm::vec3(0.4f, 0.5f, 0.6f) && s.fm_start_dir == "/tmp/models";
     // Отсутствующие ключи сохраняют дефолты Settings.
     ok = ok && near(s.ambient, 0.18f) && s.grid_divisions == 20 && s.show_grid;
     // Относительный путь разрешается от папки конфига.
@@ -65,6 +70,8 @@ int main() {
     ok = ok && d.panel_backend == "imgui" && near(d.imgui_font_size, 16.0f);
     // Дефолты [uv]: заполнение 90%, тёмный фон.
     ok = ok && near(d.uv_fill_percent, 90.0f) && d.uv_background == glm::vec3(0.08f, 0.08f, 0.09f);
+    // Дефолты [filemanager]: тёмный фон, пустой стартовый каталог.
+    ok = ok && d.fm_background == glm::vec3(0.08f, 0.08f, 0.09f) && d.fm_start_dir.empty();
 
     std::remove(path);
     std::printf(ok ? "PASS: конфиг читается, дефолты сохраняются\n"

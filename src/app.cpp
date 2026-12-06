@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "config.hpp"
+#include "file_manager_view.hpp"
 #include "goblin.hpp"
 #include "model_view.hpp"
 #include "uv_view.hpp"
@@ -115,6 +116,15 @@ void Application::init_modules() {
     // начинает переключать и её.
     scenes_.push_back(std::make_unique<ModelView>(model_, settings_, window_));
     scenes_.push_back(std::make_unique<UvView>(model_, settings_));
+    // Файл-менеджер (клавиша O): запрос загрузки идёт через единую точку
+    // load_model; при успехе ядро возвращает в 3D-вид (модель уже вписана как по F).
+    file_manager_index_ = scenes_.size();
+    scenes_.push_back(std::make_unique<FileManagerView>(model_, settings_,
+        [this](const std::string& path) {
+            if (!load_model(path)) return false;
+            set_active_scene(0);   // 3D-вид — первая зарегистрированная сцена
+            return true;
+        }));
 
     for (auto& scene : scenes_) {
         scene->init(width_, height_);
@@ -206,12 +216,25 @@ void Application::update_title() {
 
 void Application::switch_scene() {
     if (scenes_.size() < 2) return;   // одна сцена — переключать нечего
+    set_active_scene((active_ + 1) % scenes_.size());
+}
+
+void Application::set_active_scene(size_t i) {
+    if (i == active_ || i >= scenes_.size()) return;
     scenes_[active_]->on_exit();
-    active_ = (active_ + 1) % scenes_.size();
+    prev_scene_ = active_;   // запоминаем, откуда пришли (O возвращает назад)
+    active_ = i;
     scenes_[active_]->on_enter();
     // Курсор сбрасываем на стрелку: у новой сцены свои инструменты/hover.
     glfwSetCursor(window_, cursor_arrow_);
     update_title();
+}
+
+void Application::toggle_file_manager() {
+    // O — прямой переход в файл-менеджер и обратно в предыдущую сцену
+    // (в отличие от U, которая циклически обходит весь реестр).
+    if (active_ == file_manager_index_) set_active_scene(prev_scene_);
+    else set_active_scene(file_manager_index_);
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +272,10 @@ void Application::on_key(int key, int action, int mods) {
     }
     if (key == GLFW_KEY_U) {
         switch_scene();
+        return;
+    }
+    if (key == GLFW_KEY_O) {
+        toggle_file_manager();
         return;
     }
     // Остальные клавиши — инструменты активной сцены.
