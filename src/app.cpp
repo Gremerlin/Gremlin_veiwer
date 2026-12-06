@@ -128,7 +128,11 @@ void Application::init_scene(int argc, char** argv) {
     // Стартовая камера: вписать модель или взять числа из конфига.
     // На последующие загрузки модели это не влияет — камера не трогается.
     if (settings_.fit_on_start) {
-        camera_.fit(model_.aabb_min, model_.aabb_max);
+        // Стартовое вписывание: дефолтный вид + точная посадка по проценту
+        // заполнения из конфига (углы при старте и так дефолтные).
+        const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+        camera_.fit(model_.aabb_min, model_.aabb_max, aspect,
+                    settings_.focal_mm, settings_.fit_percent);
     } else {
         camera_.target = settings_.cam_target;
         camera_.distance = settings_.cam_distance;
@@ -230,9 +234,22 @@ void Application::update_view_anim() {
     camera_.pitch = anim_.from_pitch + (anim_.to_pitch - anim_.from_pitch) * e;
 }
 
-void Application::fit_camera() {
+void Application::frame_model() {
+    // F: вписать модель в текущий вид — поворот камеры СОХРАНЯЕТСЯ,
+    // меняются только target (центр модели) и distance (точное вписывание
+    // в пропорции окна с учётом объектива и процента заполнения из конфига).
     anim_.active = false;
-    camera_.fit(model_.aabb_min, model_.aabb_max);
+    const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+    camera_.frame(model_.aabb_min, model_.aabb_max, aspect,
+                  settings_.focal_mm, settings_.fit_percent);
+}
+
+void Application::reset_camera() {
+    // R: полный сброс — дефолтные углы (yaw 45°, pitch 20°) + вписывание.
+    anim_.active = false;
+    const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
+    camera_.fit(model_.aabb_min, model_.aabb_max, aspect,
+                settings_.focal_mm, settings_.fit_percent);
 }
 
 // ---------------------------------------------------------------------------
@@ -338,7 +355,8 @@ void Application::on_key(int key, int action) {
     if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(window_, GLFW_TRUE);
     if (key == GLFW_KEY_W) settings_.wireframe = !settings_.wireframe;
     if (key == GLFW_KEY_G) settings_.show_grid = !settings_.show_grid;
-    if (key == GLFW_KEY_F || key == GLFW_KEY_R) fit_camera();
+    if (key == GLFW_KEY_F) frame_model();   // вписать, сохранив поворот
+    if (key == GLFW_KEY_R) reset_camera();  // полный сброс вида
     if (key == GLFW_KEY_SPACE) model_.player.toggle_play();  // анимации: play/pause
 }
 

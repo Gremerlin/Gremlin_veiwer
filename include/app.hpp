@@ -60,7 +60,8 @@ private:
     void set_title(const std::string& path);
     void start_view_anim(int face);           // запуск снапа к виду грани
     void update_view_anim();                  // шаг анимации снапа
-    void fit_camera();                        // вписать модель (F/R)
+    void frame_model();                       // F: вписать модель, СОХРАНЯЯ поворот камеры
+    void reset_camera();                      // R: дефолтный вид + вписывание (полный сброс)
 
     // --- обработчики ввода (вызываются из статических колбэков GLFW) ---
     void on_framebuffer_size(int w, int h);

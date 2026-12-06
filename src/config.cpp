@@ -100,6 +100,7 @@ void Config::apply(Settings& s) const {
     s.cam_pitch = get_float("camera", "pitch", s.cam_pitch);
     s.cam_target = get_vec3("camera", "target", s.cam_target);
     s.focal_mm = get_float("camera", "focal_mm", s.focal_mm);
+    s.fit_percent = get_float("camera", "fit_percent", s.fit_percent);
 
     s.key_dir = get_vec3("light", "key_dir", s.key_dir);
     s.fill_dir = get_vec3("light", "fill_dir", s.fill_dir);

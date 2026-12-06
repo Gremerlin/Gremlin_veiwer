@@ -132,6 +132,12 @@ if(BUILD_TESTING)
   target_link_libraries(config_test PRIVATE viewer_lib)
   add_test(NAME config_test COMMAND config_test)
 
+  # Камера (без GL): точное вписывание frame (поворот сохраняется, процент
+  # заполнения, любые пропорции окна) и полный сброс fit.
+  add_executable(camera_test tests/camera_test.cpp)
+  target_link_libraries(camera_test PRIVATE viewer_lib)
+  add_test(NAME camera_test COMMAND camera_test)
+
   # Контракт загрузчика (SceneData) — без GL: структура quad и Z-up pillar.
   add_executable(loader_test tests/loader_test.cpp)
   target_link_libraries(loader_test PRIVATE viewer_lib)
