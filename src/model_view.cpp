@@ -27,7 +27,7 @@ void ModelView::init(int fb_w, int fb_h) {
     cursor_hand_ = glfwCreateStandardCursor(GLFW_HAND_CURSOR);
 
     // Стартовая камера: вписать модель или взять числа из конфига.
-    // На последующие загрузки модели это не влияет — камера не трогается.
+    // Последующие загрузки вписывают модель сами (on_model_loaded, как по F).
     if (settings_.fit_on_start) {
         const float aspect = static_cast<float>(fb_w) / static_cast<float>(fb_h);
         camera_.fit(model_.aabb_min, model_.aabb_max, aspect,
@@ -63,7 +63,9 @@ void ModelView::on_exit() {
 }
 
 void ModelView::on_model_loaded() {
-    // Правило просмотрщика: загрузка модели НЕ двигает камеру и не меняет вид.
+    // Правило просмотрщика: модель сразу после загрузки вписывается в окно —
+    // как по F (поворот камеры сохраняется, меняются только target/distance).
+    frame_model();
     // Плеер анимаций перенастраивается ядром (Application::load_model); панель
     // привязана к тому же объекту плеера, поэтому перепривязка не нужна.
 }
@@ -128,7 +130,8 @@ void ModelView::frame_model() {
 }
 
 void ModelView::reset_camera() {
-    // R: полный сброс — дефолтные углы (yaw 45°, pitch 20°) + вписывание.
+    // R: полный сброс — дефолтные углы (yaw −45°, pitch 20°, вид как в Blender)
+    // + вписывание.
     anim_.active = false;
     const float aspect = static_cast<float>(fb_w_) / static_cast<float>(fb_h_);
     camera_.fit(model_.aabb_min, model_.aabb_max, aspect,

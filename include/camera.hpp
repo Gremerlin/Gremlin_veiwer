@@ -19,7 +19,7 @@ class OrbitCamera {
 public:
     glm::vec3 target{0.0f};      // точка интереса: вокруг неё вращаемся, на неё смотрим
     float distance = 4.0f;       // расстояние камера→target (зум меняет его)
-    float yaw = 45.0f;           // азимут, градусы
+    float yaw = -45.0f;          // азимут, градусы (дефолт — вид как в Blender)
     float pitch = 20.0f;         // подъём, градусы
     float min_distance = 0.05f;  // нижний предел зума (не проваливаемся внутрь модели)
     float max_distance = 500.0f; // верхний предел зума
@@ -56,8 +56,7 @@ public:
                float aspect, float focal_mm, float fill_percent);
 
     // Полный сброс вида (клавиша R и первый запуск): дефолтные углы
-    // (yaw 45°, pitch 20°) + вписывание frame(). Загрузка модели в работающее
-    // приложение камеру НЕ трогает (правило просмотрщика).
+    // (yaw −45°, pitch 20° — вид как при старте Blender) + вписывание frame().
     void fit(const glm::vec3& aabb_min, const glm::vec3& aabb_max,
              float aspect, float focal_mm, float fill_percent);
 };

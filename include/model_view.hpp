@@ -38,7 +38,8 @@
 //
 // Поведение полностью сохраняет прежнюю 3D-сцену просмотрщика: навигация
 // grab-стилем, гизмо, вписывание F (поворот сохраняется) / R (полный сброс),
-// сетка G, каркас W, анимации пробел. Загрузка модели камеру НЕ трогает.
+// сетка G, каркас W, анимации пробел. Загрузка модели сразу вписывает её
+// в окно как по F (поворот камеры сохраняется).
 // Состояние камеры сохраняется между переключениями сцен (U туда-обратно).
 // ---------------------------------------------------------------------------
 class ModelView : public ISceneView {
@@ -52,7 +53,7 @@ public:
     void destroy() override;
     void on_enter() override;
     void on_exit() override;
-    void on_model_loaded() override;   // no-op: камеру загрузка не трогает
+    void on_model_loaded() override;   // вписывание как по F (поворот сохраняется)
     void draw(int fb_w, int fb_h) override;
     void on_key(int key, int action, int mods) override;
     void on_cursor(double x, double y, int fb_w, int fb_h) override;

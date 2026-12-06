@@ -112,8 +112,8 @@ void OrbitCamera::frame(const glm::vec3& aabb_min, const glm::vec3& aabb_max,
 
 void OrbitCamera::fit(const glm::vec3& aabb_min, const glm::vec3& aabb_max,
                       float aspect, float focal_mm, float fill_percent) {
-    // Полный сброс: дефолтный вид (как при первом запуске) + точное вписывание.
-    yaw = 45.0f;
+    // Полный сброс: дефолтный вид как при старте Blender + точное вписывание.
+    yaw = -45.0f;
     pitch = 20.0f;
     frame(aabb_min, aabb_max, aspect, focal_mm, fill_percent);
 }

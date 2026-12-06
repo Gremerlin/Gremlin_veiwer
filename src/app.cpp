@@ -101,7 +101,7 @@ void Application::init_scene(int argc, char** argv) {
         }
     }
     // Стартовую камеру/сетку/гизмо настраивает 3D-сцена (ModelView::init),
-    // а не ядро: это её инструменты. Загрузка модели вид не трогает.
+    // а не ядро: это её инструменты. Последующие загрузки вписывают модель как по F.
 }
 
 void Application::init_modules() {
@@ -169,11 +169,11 @@ bool Application::load_model(const std::string& file) {
     if (!model_.load(file)) {
         return false;
     }
-    // Параметры проигрывания — из конфига; камеру/вид загрузка не трогает.
+    // Параметры проигрывания — из конфига; вид обновляют сцены (3D — вписывание).
     model_.player.speed = settings_.anim_speed;
     model_.player.loop = settings_.anim_loop;
     model_.player.playing = settings_.anim_autoplay && model_.player.has_clips();
-    // Сцены обновляют зависящее от модели (UV — буферы; 3D — ничего).
+    // Сцены обновляют зависящее от модели (UV — буферы; 3D — вписывание как по F).
     for (auto& scene : scenes_) {
         scene->on_model_loaded();
     }

@@ -71,7 +71,7 @@ int main() {
     cam.yaw = 123.0f;
     cam.pitch = -37.0f;
     cam.fit(bmin, bmax, 16.0f / 9.0f, 50.0f, percent);
-    ok = ok && cam.yaw == 45.0f && cam.pitch == 20.0f && cam.target == center;
+    ok = ok && cam.yaw == -45.0f && cam.pitch == 20.0f && cam.target == center;
     for (int i = 0; i < 8; ++i) {
         const glm::vec3 corner((i & 1) ? bmax.x : bmin.x,
                                (i & 2) ? bmax.y : bmin.y,

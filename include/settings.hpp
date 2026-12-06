@@ -18,7 +18,7 @@ struct Settings {
     // [camera] — стартовое положение камеры и объектив
     bool fit_on_start = true;        // true: вписать модель при старте; false: взять числа ниже
     float cam_distance = 16.0f;      // расстояние до точки интереса (если fit_on_start=false)
-    float cam_yaw = 45.0f;           // азимут, градусы
+    float cam_yaw = -45.0f;          // азимут, градусы (дефолт — вид как в Blender)
     float cam_pitch = 20.0f;         // подъём, градусы
     glm::vec3 cam_target{0.0f, 0.0f, 0.0f};  // точка интереса
     float focal_mm = 50.0f;          // фокусное расстояние объектива (сенсор 36 мм, как Blender)
