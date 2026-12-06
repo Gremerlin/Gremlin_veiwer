@@ -8,6 +8,7 @@
 #include "imgui_impl_opengl3.h"
 
 #include "animation.hpp"
+#include "gl_panel.hpp"
 #include "settings.hpp"
 
 #include <iostream>
@@ -221,4 +222,22 @@ bool ImGuiPanel::update_hover(double, double, int, int) {
 
 bool ImGuiPanel::hover() const {
     return ImGui::GetIO().WantCaptureMouse;
+}
+
+// ---------------------------------------------------------------------------
+// Фабрика панели: единственное место выбора backend (по конфигу).
+// Объявлена в ui_panel.hpp; определена здесь — в реализации по умолчанию
+// (ImGuiPanel), по аналогии с create_model_loader() в assimp_loader.cpp.
+// Сцена (ModelView) вызывает её и владеет готовой панелью через интерфейс
+// UiPanel, не зная конкретного backend. Ядро панель не создаёт и не рисует.
+// ---------------------------------------------------------------------------
+std::unique_ptr<UiPanel> create_panel(const Settings& s, GLFWwindow* window) {
+    if (s.panel_backend == "gl") {
+        return std::make_unique<GlPanel>();
+    }
+    if (s.panel_backend != "imgui") {
+        std::cerr << "Неизвестный panel.backend = '" << s.panel_backend
+                  << "', использую imgui.\n";
+    }
+    return std::make_unique<ImGuiPanel>(window);
 }

@@ -1,8 +1,8 @@
 #include "app.hpp"
 #include "config.hpp"
-#include "gl_panel.hpp"
 #include "goblin.hpp"
-#include "imgui_panel.hpp"
+#include "model_view.hpp"
+#include "uv_view.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,8 +22,8 @@ int Application::run(int argc, char** argv) {
         return 1;
     }
 
-    // Конфиг читаем ДО создания модулей: ключ panel.backend выбирает
-    // реализацию панели (GlPanel или ImGuiPanel) в init_modules.
+    // Конфиг читаем ДО загрузки модели и создания сцен: settings_ задаёт
+    // и стартовую модель, и вид сцен («как они должны выглядеть»).
     // Нет файла/ключа — работают дефолты Settings.
     Config cfg;
     cfg.load("config/viewer.ini");
@@ -47,8 +47,8 @@ int Application::run(int argc, char** argv) {
     glEnable(GL_MULTISAMPLE);  // сглаживание краёв (MSAA x4)
     glEnable(GL_CULL_FACE);    // не рисуем задние стороны треугольников
 
-    init_modules();
-    init_scene(argc, argv);
+    init_scene(argc, argv);    // стартовая модель (сцены ссылаются на неё)
+    init_modules();            // регистрация сцен + их init/enter
 
     last_frame_time_ = glfwGetTime();
     while (!glfwWindowShouldClose(window_)) {
@@ -80,31 +80,7 @@ bool Application::init_window() {
     return true;
 }
 
-void Application::init_modules() {
-    renderer_.init();
-    gizmo_.init();
-    // Панель создаётся через интерфейс UiPanel: здесь единственное место,
-    // где выбирается реализация — ключом panel.backend из конфига.
-    // "gl" — старая самописная панель; "imgui" (дефолт) — Dear ImGui.
-    if (settings_.panel_backend == "gl") {
-        panel_ = std::make_unique<GlPanel>();
-    } else {
-        if (settings_.panel_backend != "imgui") {
-            std::cerr << "Неизвестный panel.backend = '" << settings_.panel_backend
-                      << "', использую imgui.\n";
-        }
-        panel_ = std::make_unique<ImGuiPanel>(window_);
-    }
-    panel_->init();
-    // Панель управляет проигрыванием анимаций модели (нижняя полоса).
-    panel_->bind_animation(&model_.player);
-    cursor_arrow_ = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
-    cursor_hand_ = glfwCreateStandardCursor(GLFW_HAND_CURSOR);
-}
-
 void Application::init_scene(int argc, char** argv) {
-    // Конфиг уже прочитан в run() до создания модулей (settings_ заполнены).
-
     // Приоритет стартовой модели: аргумент запуска > default_model > гоблин.
     std::string file;
     if (argc > 1) {
@@ -124,25 +100,28 @@ void Application::init_scene(int argc, char** argv) {
             std::cout << "Перетащите OBJ/glTF/FBX в окно или укажите путь аргументом.\n";
         }
     }
+    // Стартовую камеру/сетку/гизмо настраивает 3D-сцена (ModelView::init),
+    // а не ядро: это её инструменты. Загрузка модели вид не трогает.
+}
 
-    // Стартовая камера: вписать модель или взять числа из конфига.
-    // На последующие загрузки модели это не влияет — камера не трогается.
-    if (settings_.fit_on_start) {
-        // Стартовое вписывание: дефолтный вид + точная посадка по проценту
-        // заполнения из конфига (углы при старте и так дефолтные).
-        const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
-        camera_.fit(model_.aabb_min, model_.aabb_max, aspect,
-                    settings_.focal_mm, settings_.fit_percent);
-    } else {
-        camera_.target = settings_.cam_target;
-        camera_.distance = settings_.cam_distance;
-        camera_.yaw = settings_.cam_yaw;
-        camera_.pitch = settings_.cam_pitch;
+void Application::init_modules() {
+    // Курсор-стрелка ядра: сбрасывается при переключении сцен (у каждой сцены
+    // свои инструменты/hover, поэтому при входе начинаем с нейтральной стрелки).
+    cursor_arrow_ = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
+
+    // Единственное место регистрации сцен. Ядро знает конкретные типы сцен
+    // только здесь; дальше работает через интерфейс ISceneView.
+    // Новая сцена добавляется одной строкой push_back — клавиша U сразу
+    // начинает переключать и её.
+    scenes_.push_back(std::make_unique<ModelView>(model_, settings_, window_));
+    scenes_.push_back(std::make_unique<UvView>(model_, settings_));
+
+    for (auto& scene : scenes_) {
+        scene->init(width_, height_);
     }
-
-    // Сетка фиксированного размера: загрузка модели не меняет масштаб сцены.
-    grid_.build(settings_.grid_size, settings_.grid_divisions);
-    gizmo_.configure(settings_.gizmo_size, settings_.gizmo_margin, settings_.gizmo_top_margin);
+    active_ = 0;
+    scenes_[active_]->on_enter();
+    update_title();
 }
 
 void Application::frame() {
@@ -152,8 +131,8 @@ void Application::frame() {
         pending_file_.clear();
     }
 
-    // Шаг анимаций модели: dt от прошлого кадра (clamp — защита от скачка
-    // после сворачивания окна/паузы). Затем пересчёт позы (ноды + кости).
+    // Шаг анимаций модели (общие данные ядра): dt от прошлого кадра (clamp —
+    // защита от скачка после сворачивания окна/паузы). Затем пересчёт позы.
     const double now = glfwGetTime();
     const double dt = std::min(now - last_frame_time_, 0.1);
     last_frame_time_ = now;
@@ -162,23 +141,22 @@ void Application::frame() {
     }
     model_.update_pose();
 
-    update_view_anim();
-
-    renderer_.draw_scene(camera_, model_, grid_, settings_, width_, height_);
-    gizmo_.draw(camera_, width_, height_, settings_.focal_mm);
-    panel_->draw(width_, height_, settings_);
+    // Кадр активной сцены (сцена сама рисует содержимое и свой UI поверх).
+    scenes_[active_]->draw(width_, height_);
+    update_title();
 
     glfwSwapBuffers(window_);
     glfwPollEvents();
 }
 
 void Application::shutdown() {
+    // Сцены освобождаем в порядке, обратном созданию.
+    for (auto it = scenes_.rbegin(); it != scenes_.rend(); ++it) {
+        (*it)->destroy();
+    }
+    scenes_.clear();
     model_.clear();
-    grid_.destroy();
-    gizmo_.destroy();
-    panel_->destroy();
-    glfwDestroyCursor(cursor_arrow_);
-    glfwDestroyCursor(cursor_hand_);
+    if (cursor_arrow_) glfwDestroyCursor(cursor_arrow_);
     glfwDestroyWindow(window_);
     glfwTerminate();
 }
@@ -191,10 +169,14 @@ bool Application::load_model(const std::string& file) {
     if (!model_.load(file)) {
         return false;
     }
-    // Параметры проигрывания — из конфига; камера и сетка не трогаются.
+    // Параметры проигрывания — из конфига; камеру/вид загрузка не трогает.
     model_.player.speed = settings_.anim_speed;
     model_.player.loop = settings_.anim_loop;
     model_.player.playing = settings_.anim_autoplay && model_.player.has_clips();
+    // Сцены обновляют зависящее от модели (UV — буферы; 3D — ничего).
+    for (auto& scene : scenes_) {
+        scene->on_model_loaded();
+    }
     set_title(file);
     std::cout << "Загружено: " << file << std::endl;
     if (model_.player.has_clips()) {
@@ -204,56 +186,36 @@ bool Application::load_model(const std::string& file) {
     return true;
 }
 
-void Application::set_title(const std::string& path) {
-    glfwSetWindowTitle(window_, ("model-viewer — " + path).c_str());
+void Application::set_title(const std::string& base) {
+    base_title_ = base;
+    update_title();
 }
 
-void Application::start_view_anim(int face) {
-    float yaw = 0.0f, pitch = 0.0f;
-    ViewGizmo::view_angles(face, yaw, pitch);
-    // Кратчайший путь по yaw: разница углов, приведённая к диапазону (−180, 180].
-    const float dyaw = std::fmod(yaw - camera_.yaw + 540.0f, 360.0f) - 180.0f;
-    anim_.active = true;
-    anim_.t0 = glfwGetTime();
-    anim_.from_yaw = camera_.yaw;
-    anim_.from_pitch = camera_.pitch;
-    anim_.to_yaw = camera_.yaw + dyaw;
-    anim_.to_pitch = pitch;
-}
-
-void Application::update_view_anim() {
-    if (!anim_.active) return;
-    double k = (glfwGetTime() - anim_.t0) / 0.3;  // длительность ~0.3 с
-    if (k >= 1.0) {
-        k = 1.0;
-        anim_.active = false;
+void Application::update_title() {
+    // Заголовок = база (путь/описание модели) + статус активной сцены.
+    std::string full = "model-viewer — " + base_title_;
+    if (!scenes_.empty()) {
+        const std::string st = scenes_[active_]->title();
+        if (!st.empty()) full += " — " + st;
     }
-    // smoothstep: плавный разгон и торможение вместо линейного движения.
-    const float e = static_cast<float>(k * k * (3.0 - 2.0 * k));
-    camera_.yaw = anim_.from_yaw + (anim_.to_yaw - anim_.from_yaw) * e;
-    camera_.pitch = anim_.from_pitch + (anim_.to_pitch - anim_.from_pitch) * e;
+    if (full != last_full_title_) {
+        glfwSetWindowTitle(window_, full.c_str());
+        last_full_title_ = full;
+    }
 }
 
-void Application::frame_model() {
-    // F: вписать модель в текущий вид — поворот камеры СОХРАНЯЕТСЯ,
-    // меняются только target (центр модели) и distance (точное вписывание
-    // в пропорции окна с учётом объектива и процента заполнения из конфига).
-    anim_.active = false;
-    const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
-    camera_.frame(model_.aabb_min, model_.aabb_max, aspect,
-                  settings_.focal_mm, settings_.fit_percent);
-}
-
-void Application::reset_camera() {
-    // R: полный сброс — дефолтные углы (yaw 45°, pitch 20°) + вписывание.
-    anim_.active = false;
-    const float aspect = static_cast<float>(width_) / static_cast<float>(height_);
-    camera_.fit(model_.aabb_min, model_.aabb_max, aspect,
-                settings_.focal_mm, settings_.fit_percent);
+void Application::switch_scene() {
+    if (scenes_.size() < 2) return;   // одна сцена — переключать нечего
+    scenes_[active_]->on_exit();
+    active_ = (active_ + 1) % scenes_.size();
+    scenes_[active_]->on_enter();
+    // Курсор сбрасываем на стрелку: у новой сцены свои инструменты/hover.
+    glfwSetCursor(window_, cursor_arrow_);
+    update_title();
 }
 
 // ---------------------------------------------------------------------------
-// Обработчики ввода
+// Обработчики ввода: глобальные клавиши ядра, остальное — активной сцене
 // ---------------------------------------------------------------------------
 
 void Application::on_framebuffer_size(int w, int h) {
@@ -263,101 +225,34 @@ void Application::on_framebuffer_size(int w, int h) {
 }
 
 void Application::on_cursor(double x, double y) {
-    const float dx = static_cast<float>(x - last_x_);
-    const float dy = static_cast<float>(y - last_y_);
-    last_x_ = x;
-    last_y_ = y;
-
-    // Приоритет: панель (тащит ползунок?) → панорама → вращение → гизмо → hover.
-    if (panel_->on_cursor(x, y, width_, height_, settings_)) {
-        return;
-    }
-    if (panning_) {
-        camera_.pan(dx, dy, static_cast<float>(height_));
-    } else if (rotating_) {
-        camera_.orbit(dx, dy);
-    } else if (gizmo_drag_) {
-        camera_.orbit(dx, dy);
-        const double mdx = x - gizmo_press_x_;
-        const double mdy = y - gizmo_press_y_;
-        if (mdx * mdx + mdy * mdy > 16.0) gizmo_moved_ = true;  // порог клика 4 px
-    } else {
-        // Свободное движение: подсветка ползунка/грани и форма курсора.
-        const bool panel_changed = panel_->update_hover(x, y, width_, height_);
-        const int face = panel_->hover() ? -1
-            : gizmo_.pick(x, y, camera_, width_, height_, settings_.focal_mm);
-        if (panel_changed || face != gizmo_.hover()) {
-            gizmo_.set_hover(face);
-            glfwSetCursor(window_, (panel_->hover() || face >= 0) ? cursor_hand_ : cursor_arrow_);
-        }
-    }
+    scenes_[active_]->on_cursor(x, y, width_, height_);
 }
 
 void Application::on_mouse_button(int button, int action, int mods) {
     double x = 0.0, y = 0.0;
     glfwGetCursorPos(window_, &x, &y);
-
-    if (action == GLFW_PRESS) {
-        if (button == GLFW_MOUSE_BUTTON_LEFT) {
-            if (panel_->on_mouse_button(button, action, x, y, width_, height_, settings_)) {
-                // Панель забрала нажатие (клик по ползунку).
-            } else if (mods & GLFW_MOD_SHIFT) {
-                panning_ = true;  // Shift+ЛКМ — панорама
-            } else {
-                const int face = gizmo_.pick(x, y, camera_, width_, height_, settings_.focal_mm);
-                if (face >= 0) {
-                    // Нажатие на гизмо: возможно вращение за кубик или клик-снап.
-                    anim_.active = false;
-                    gizmo_drag_ = true;
-                    gizmo_moved_ = false;
-                    gizmo_face_ = face;
-                    gizmo_press_x_ = x;
-                    gizmo_press_y_ = y;
-                } else {
-                    anim_.active = false;
-                    rotating_ = true;
-                    gizmo_.set_hover(-1);
-                    glfwSetCursor(window_, cursor_arrow_);
-                }
-            }
-        } else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-            panning_ = true;
-        }
-        glfwGetCursorPos(window_, &last_x_, &last_y_);
-    } else if (action == GLFW_RELEASE) {
-        if (button == GLFW_MOUSE_BUTTON_LEFT) {
-            panel_->on_mouse_button(button, action, x, y, width_, height_, settings_);
-            // Клик без движения — снап к виду грани; drag — свободное вращение.
-            if (gizmo_drag_ && !gizmo_moved_) {
-                start_view_anim(gizmo_face_);
-            }
-            rotating_ = false;
-            panning_ = false;
-            gizmo_drag_ = false;
-        } else if (button == GLFW_MOUSE_BUTTON_RIGHT) {
-            panning_ = false;
-        }
-    }
+    scenes_[active_]->on_mouse_button(button, action, mods, x, y, width_, height_);
 }
 
 void Application::on_scroll(double yoff) {
-    // Панель может забрать колесо себе (например, прокрутка окна ImGui) —
-    // тогда зум камеры не делаем. GlPanel колесо не использует (дефолт false).
-    if (panel_->on_scroll(yoff)) return;
-    camera_.zoom(static_cast<float>(yoff));
+    double x = 0.0, y = 0.0;
+    glfwGetCursorPos(window_, &x, &y);
+    scenes_[active_]->on_scroll(yoff, x, y, width_, height_);
 }
 
-void Application::on_key(int key, int action) {
+void Application::on_key(int key, int action, int mods) {
     if (action != GLFW_PRESS) return;
-    // Панель удерживает клавиатуру (ввод текста в поле GUI) — горячие клавиши
-    // не срабатывают, чтобы не мешать печати. У GlPanel всегда false.
-    if (panel_->wants_keyboard()) return;
-    if (key == GLFW_KEY_ESCAPE) glfwSetWindowShouldClose(window_, GLFW_TRUE);
-    if (key == GLFW_KEY_W) settings_.wireframe = !settings_.wireframe;
-    if (key == GLFW_KEY_G) settings_.show_grid = !settings_.show_grid;
-    if (key == GLFW_KEY_F) frame_model();   // вписать, сохранив поворот
-    if (key == GLFW_KEY_R) reset_camera();  // полный сброс вида
-    if (key == GLFW_KEY_SPACE) model_.player.toggle_play();  // анимации: play/pause
+    // Глобальные клавиши ядра (перехватываются до передачи сцене).
+    if (key == GLFW_KEY_ESCAPE) {
+        glfwSetWindowShouldClose(window_, GLFW_TRUE);
+        return;
+    }
+    if (key == GLFW_KEY_U) {
+        switch_scene();
+        return;
+    }
+    // Остальные клавиши — инструменты активной сцены.
+    scenes_[active_]->on_key(key, action, mods);
 }
 
 void Application::on_drop(const char* path) {
@@ -385,8 +280,8 @@ void Application::scroll_cb(GLFWwindow* w, double, double yoff) {
     static_cast<Application*>(glfwGetWindowUserPointer(w))->on_scroll(yoff);
 }
 
-void Application::key_cb(GLFWwindow* w, int key, int, int action, int) {
-    static_cast<Application*>(glfwGetWindowUserPointer(w))->on_key(key, action);
+void Application::key_cb(GLFWwindow* w, int key, int, int action, int mods) {
+    static_cast<Application*>(glfwGetWindowUserPointer(w))->on_key(key, action, mods);
 }
 
 void Application::drop_cb(GLFWwindow* w, int count, const char** paths) {

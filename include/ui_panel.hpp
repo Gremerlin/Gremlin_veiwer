@@ -1,7 +1,10 @@
 #pragma once
 
+#include <memory>
+
 struct Settings;
 class AnimationPlayer;
+struct GLFWwindow;
 
 // ---------------------------------------------------------------------------
 // UiPanel — ИНТЕРФЕЙС панели управления (абстрактный класс).
@@ -63,3 +66,15 @@ public:
     // Реализации без контролов анимаций могут игнорировать (дефолт — no-op).
     virtual void bind_animation(AnimationPlayer* player) { (void)player; }
 };
+
+// ---------------------------------------------------------------------------
+// Фабрика: единственное место, где выбирается конкретная реализация панели.
+// Выбор определяется конфигом (Settings::panel_backend, читается ядром):
+//   "gl"    — GlPanel (самописная панель на OpenGL);
+//   "imgui" — ImGuiPanel (Dear ImGui, дефолт; неизвестное значение → imgui).
+// Образец — create_model_loader() в model_loader.hpp: сцена вызывает фабрику
+// и владеет готовой панелью, НЕ зная конкретного backend. Ядро панель не
+// рисует и не хранит — UI принадлежит сцене. window нужен ImGuiPanel для
+// бэкенда GLFW (GlPanel его игнорирует).
+// ---------------------------------------------------------------------------
+std::unique_ptr<UiPanel> create_panel(const Settings& s, GLFWwindow* window);

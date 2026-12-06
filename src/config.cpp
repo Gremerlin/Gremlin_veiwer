@@ -136,4 +136,10 @@ void Config::apply(Settings& s) const {
 
     s.imgui_font_path = get_string("imgui", "font_path", s.imgui_font_path);
     s.imgui_font_size = get_float("imgui", "font_size", s.imgui_font_size);
+
+    s.uv_background = get_vec3("uv", "background", s.uv_background);
+    s.uv_line_color = get_vec3("uv", "line_color", s.uv_line_color);
+    s.uv_out_color = get_vec3("uv", "out_color", s.uv_out_color);
+    s.uv_flipped_color = get_vec3("uv", "flipped_color", s.uv_flipped_color);
+    s.uv_fill_percent = get_float("uv", "fill_percent", s.uv_fill_percent);
 }

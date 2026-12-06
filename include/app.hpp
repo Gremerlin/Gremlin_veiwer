@@ -3,33 +3,38 @@
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
-#include "camera.hpp"
-#include "gizmo.hpp"
-#include "grid.hpp"
 #include "model.hpp"
-#include "renderer.hpp"
+#include "scene_view.hpp"
 #include "settings.hpp"
-#include "ui_panel.hpp"
 
 #include <memory>
 #include <string>
+#include <vector>
 
 // ---------------------------------------------------------------------------
-// Application — «дирижёр» просмотрщика: окно, главный цикл, ввод, состояние.
+// Application — МЕНЕДЖЕР СЦЕН просмотрщика: окно, главный цикл, конфиг,
+// общая модель-данные и реестр сцен-режимов (ISceneView).
 //
-// Владеет всеми модулями (камера, модель, сетка, рендерер, гизмо, панель)
-// и связывает их: события GLFW → панель/UI → навигация камеры → отрисовка.
-// Глобальных переменных нет: указатель на экземпляр хранится в GLFW
-// (glfwSetWindowUserPointer), статические колбэки достаёт его оттуда.
+// Ядро НЕ рисует сцены и не владеет их инструментами. Оно:
+//   - читает конфиг в Settings («как сценам выглядеть») и владеет Model;
+//   - регистрирует сцены (init_modules — единственное место регистрации);
+//   - переключает активную сцену (клавиша U циклически по реестру);
+//   - передаёт активной сцене события ввода и кадр;
+//   - владеет глобальными клавишами (U — смена сцены, Esc — выход),
+//     заголовком окна, загрузкой модели (единая точка load_model) и шагом
+//     анимаций модели (общие данные).
+//
+// Сцены (ModelView — 3D-вид, UvView — UV-развёртка) собираются из модулей
+// отрисовки и владеют своими инструментами, включая панель UI (через фабрику
+// create_panel по конфигу). Новая сцена = наследник ISceneView + строка
+// регистрации здесь; ядро и остальные сцены не меняются.
 //
 // Правила просмотрщика, зашитые здесь:
-//   - загрузка модели НЕ меняет камеру и сетку (единый вход load_model);
-//   - сетка фиксированного размера из конфига;
-//   - вписывание камеры — только при старте (fit_on_start) и по F/R.
+//   - загрузка модели НЕ меняет камеру/вид (сцены уведомляются on_model_loaded);
+//   - глобальные клавиши ядра перехватываются до передачи сцене.
 //
-// Точки расширения: панель — через интерфейс UiPanel (реализации GlPanel
-// и ImGuiPanel, выбор ключом panel.backend в конфиге); файл-менеджер/каталог
-// в будущем вызывает load_model.
+// Глобальных переменных нет: указатель на экземпляр хранится в GLFW
+// (glfwSetWindowUserPointer), статические колбэки достают его оттуда.
 // ---------------------------------------------------------------------------
 class Application {
 public:
@@ -38,37 +43,27 @@ public:
     int run(int argc, char** argv);
 
 private:
-    // Плавный снап к виду грани гизмо (~0.3 с, smoothstep).
-    struct ViewAnim {
-        bool active = false;
-        double t0 = 0.0;
-        float from_yaw = 0.0f, from_pitch = 0.0f;
-        float to_yaw = 0.0f, to_pitch = 0.0f;
-    };
-
     // --- этапы жизненного цикла ---
     bool init_window();                       // GLFW + OpenGL-контекст + glad
-    void init_modules();                      // шейдеры, гизмо, панель (выбор по конфигу), курсоры
-    void init_scene(int argc, char** argv);   // стартовая модель, камера, сетка (конфиг уже прочитан)
-    void frame();                             // один кадр: события ввода → анимация → рендер
-    void shutdown();                          // освобождение ресурсов в порядке создания
+    void init_scene(int argc, char** argv);   // стартовая модель + заголовок
+    void init_modules();                      // регистрация сцен, их init/enter
+    void frame();                             // один кадр: ввод → анимация → сцена
+    void shutdown();                          // освобождение ресурсов
 
     // --- логика ---
     // Единая точка загрузки модели (drag-and-drop, конфиг, будущий файл-менеджер).
-    // Камеру и сетку не трогает. false = файл не открылся.
+    // Камеру/вид не трогает; уведомляет сцены on_model_loaded. false = не открылся.
     bool load_model(const std::string& file);
-    void set_title(const std::string& path);
-    void start_view_anim(int face);           // запуск снапа к виду грани
-    void update_view_anim();                  // шаг анимации снапа
-    void frame_model();                       // F: вписать модель, СОХРАНЯЯ поворот камеры
-    void reset_camera();                      // R: дефолтный вид + вписывание (полный сброс)
+    void set_title(const std::string& base);  // базовая часть заголовка (путь)
+    void update_title();                      // база + title() активной сцены
+    void switch_scene();                      // U: следующая сцена по реестру
 
     // --- обработчики ввода (вызываются из статических колбэков GLFW) ---
     void on_framebuffer_size(int w, int h);
     void on_cursor(double x, double y);
     void on_mouse_button(int button, int action, int mods);
     void on_scroll(double yoff);
-    void on_key(int key, int action);
+    void on_key(int key, int action, int mods);
     void on_drop(const char* path);
 
     // --- статические колбэки GLFW: достаём Application* из user pointer ---
@@ -82,30 +77,18 @@ private:
     // --- состояние ---
     GLFWwindow* window_ = nullptr;
     Settings settings_;          // все настраиваемые параметры (конфиг + ползунки)
-    OrbitCamera camera_;
-    Model model_;
-    Grid grid_;
-    Renderer renderer_;
-    ViewGizmo gizmo_;
-    // Реализация панели выбирается в init_modules ключом panel.backend
-    // из конфига: "imgui" — ImGuiPanel (Dear ImGui), "gl" — GlPanel.
-    std::unique_ptr<UiPanel> panel_;
-    ViewAnim anim_;
+    Model model_;                // общая модель-данные (сцены ссылаются на неё)
+
+    // Реестр сцен-режимов; active_ — индекс показываемой. Заполняется в
+    // init_modules (единственное место, знающее конкретные типы сцен).
+    std::vector<std::unique_ptr<ISceneView>> scenes_;
+    size_t active_ = 0;
+
+    GLFWcursor* cursor_arrow_ = nullptr;  // курсор-стрелка для сброса при смене сцены
     std::string config_dir_;     // папка конфиг-файла (для default_model)
-
-    GLFWcursor* cursor_arrow_ = nullptr;
-    GLFWcursor* cursor_hand_ = nullptr;
-
-    // Состояние ввода: какая кнопка/режим активны прямо сейчас.
-    bool rotating_ = false;      // ЛКМ: вращение вида
-    bool panning_ = false;       // ПКМ / Shift+ЛКМ: панорама
-    bool gizmo_drag_ = false;    // ЛКМ на гизмо: вращение за кубик
-    bool gizmo_moved_ = false;   // кубик сдвинулся > 4 px (drag, а не клик)
-    int gizmo_face_ = -1;        // грань под нажатием
-    double gizmo_press_x_ = 0.0, gizmo_press_y_ = 0.0;
-    double last_x_ = 0.0, last_y_ = 0.0;  // прошлая позиция курсора (для dx/dy)
-
-    int width_ = 1280, height_ = 720;     // размер фреймбуфера, px
-    std::string pending_file_;            // отложенная загрузка из drop-колбэка
-    double last_frame_time_ = 0.0;        // время прошлого кадра (dt для анимаций)
+    std::string base_title_;     // базовая часть заголовка (путь/описание модели)
+    std::string last_full_title_;  // кэш: обновляем окно только при смене строки
+    std::string pending_file_;   // отложенная загрузка из drop-колбэка
+    double last_frame_time_ = 0.0;  // время прошлого кадра (dt для анимаций)
+    int width_ = 1280, height_ = 720;  // размер фреймбуфера, px
 };

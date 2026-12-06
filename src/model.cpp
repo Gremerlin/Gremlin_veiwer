@@ -29,6 +29,8 @@ void Mesh::destroy() {
     has_texture = false;
     bones.clear();
     bone_palette.clear();
+    uv.clear();
+    indices.clear();
     skinned = false;
     node = -1;
 }
@@ -175,6 +177,12 @@ Mesh Model::upload(const std::vector<Vertex>& vertices,
     mesh.texture = texture;
     mesh.has_texture = texture != 0;
     mesh.albedo = albedo;
+
+    // CPU-копия UV/индексов для сцены UV-развёртки (U): сами вершины уходят
+    // в GPU и не сохраняются, а развёртке нужны UV треугольников на CPU.
+    mesh.uv.reserve(vertices.size());
+    for (const Vertex& v : vertices) mesh.uv.push_back(v.uv);
+    mesh.indices = indices;
 
     // VAO запоминает формат вершин: атрибут 0 = позиция, 1 = нормаль, 2 = UV,
     // 3 = индексы костей (ivec4), 4 = веса костей (vec4).

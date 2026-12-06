@@ -62,9 +62,11 @@ add_library(viewer_lib STATIC
   src/grid.cpp
   src/imgui_panel.cpp
   src/model.cpp
+  src/model_view.cpp
   src/renderer.cpp
   src/shader.cpp
   src/texture.cpp
+  src/uv_view.cpp
 )
 
 target_include_directories(viewer_lib PUBLIC
@@ -150,4 +152,10 @@ if(BUILD_TESTING)
   target_link_libraries(animation_test PRIVATE viewer_lib)
   add_test(NAME animation_node COMMAND animation_test ${TEST_ASSETS}/test_anim_node.glb node)
   add_test(NAME animation_skin COMMAND animation_test ${TEST_ASSETS}/test_anim_skin.glb skin)
+
+  # Сцена UV-развёртки (UvView): CPU-детектор проблем UV + offscreen-отрисовка
+  # (фон-текстура, сетка, подсветка out/flipped) + шов ISceneView.
+  add_executable(uv_view_test tests/uv_view_test.cpp)
+  target_link_libraries(uv_view_test PRIVATE viewer_lib)
+  add_test(NAME uv_view_test COMMAND uv_view_test ${TEST_ASSETS}/test_quad.glb)
 endif()

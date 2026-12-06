@@ -74,4 +74,12 @@ struct Settings {
     // (латиница), о чём программа предупреждает в консоль.
     std::string imgui_font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
     float imgui_font_size = 16.0f;   // размер шрифта, px
+
+    // [uv] — сцена UV-развёртки (клавиша U): фон, цвета сетки и подсветки
+    // проблем, процент заполнения окна квадратом развёртки [0,1].
+    glm::vec3 uv_background{0.08f, 0.08f, 0.09f};      // фон сцены развёртки
+    glm::vec3 uv_line_color{0.85f, 0.85f, 0.85f};      // обычные рёбра UV-треугольников
+    glm::vec3 uv_out_color{0.91f, 0.26f, 0.35f};       // UV вне [0,1] (красный Blender)
+    glm::vec3 uv_flipped_color{1.0f, 0.55f, 0.1f};     // вывернутые/вырожденные (оранжевый)
+    float uv_fill_percent = 90.0f;   // сколько % окна занимает квадрат [0,1] (по ограничивающей стороне)
 };
