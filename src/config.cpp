@@ -114,7 +114,18 @@ void Config::apply(Settings& s) const {
     s.grid_divisions = get_int("scene", "grid_divisions", s.grid_divisions);
     s.grid_color = get_vec3("scene", "grid_color", s.grid_color);
     s.show_grid = get_bool("scene", "show_grid", s.show_grid);
-    s.wireframe = get_bool("scene", "wireframe", s.wireframe);
+    // Режим вида: новый строковый ключ; старый scene.wireframe — только миграция.
+    const std::string vm = to_lower(get_string("scene", "view_mode", ""));
+    if (!vm.empty()) {
+        s.view_mode = view_mode_from_string(vm, s.view_mode);
+    } else if (get_bool("scene", "wireframe", false)) {
+        s.view_mode = ViewMode::Wireframe;
+    }
+
+    s.ssao_radius = get_float("ssao", "radius", s.ssao_radius);
+    s.ssao_bias = get_float("ssao", "bias", s.ssao_bias);
+    s.ssao_intensity = get_float("ssao", "intensity", s.ssao_intensity);
+    s.ssao_samples = std::clamp(get_int("ssao", "samples", s.ssao_samples), 1, 64);
 
     s.default_model = get_string("model", "default_model", s.default_model);
 

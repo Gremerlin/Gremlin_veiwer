@@ -9,9 +9,11 @@
 
 #include "animation.hpp"
 #include "gl_panel.hpp"
+#include "render_mode.hpp"
 #include "settings.hpp"
 
 #include <iostream>
+#include <vector>
 
 namespace {
 
@@ -122,6 +124,21 @@ void ImGuiPanel::draw_top_bar(int fb_w, Settings& s) {
     ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
     ImGui::SetNextWindowSize(ImVec2(static_cast<float>(fb_w), 0.0f));
     ImGui::Begin(kTopBarName, nullptr, kBarFlags);
+
+    // Режим вида — выпадающий список из реестра режимов (порядок реестра
+    // совпадает с ViewMode). Пишет выбор прямо в Settings, как остальные.
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Режим");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(200.0f);
+    const auto& modes = render_mode_registry();
+    std::vector<const char*> labels;
+    labels.reserve(modes.size());
+    for (const auto& m : modes) labels.push_back(m.label);
+    int mode = static_cast<int>(s.view_mode);
+    if (ImGui::Combo("##view_mode", &mode, labels.data(), static_cast<int>(labels.size())))
+        s.view_mode = static_cast<ViewMode>(mode);
+    ImGui::SameLine();
 
     // FILL — интенсивность заполняющего света. SliderFloat читает и пишет
     // значение прямо в Settings (единый источник правды, как у GlPanel).

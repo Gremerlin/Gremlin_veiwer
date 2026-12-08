@@ -27,6 +27,7 @@ public:
     // Массив матриц (например, палитра костей "uBones[0]"): count элементов.
     void set_mat4_array(const char* name, const glm::mat4* m, int count) const;
     void set_vec3(const char* name, const glm::vec3& v) const;
+    void set_vec2(const char* name, const glm::vec2& v) const;
     void set_int(const char* name, int v) const;
     void set_float(const char* name, float v) const;
 

@@ -66,6 +66,38 @@ int main() {
     // Дефолты [uv]: заполнение 90%, тёмный фон.
     ok = ok && near(d.uv_fill_percent, 90.0f) && d.uv_background == glm::vec3(0.08f, 0.08f, 0.09f);
 
+    // --- Режим вида (scene.view_mode) и SSAO ---
+    // Записать произвольный INI и применить к свежим Settings.
+    const auto apply_ini = [&](const char* text) {
+        { std::ofstream out(path); out << text; }
+        Config c;
+        c.load(path);
+        Settings st;
+        c.apply(st);
+        return st;
+    };
+    // Все четыре строки разбираются; регистр не важен.
+    ok = ok && apply_ini("[scene]\nview_mode = lit\n").view_mode == ViewMode::Lit;
+    ok = ok && apply_ini("[scene]\nview_mode = WIREFRAME\n").view_mode == ViewMode::Wireframe;
+    ok = ok && apply_ini("[scene]\nview_mode = unlit\n").view_mode == ViewMode::Unlit;
+    ok = ok && apply_ini("[scene]\nview_mode = unlit_ao\n").view_mode == ViewMode::UnlitAo;
+    // Неизвестное значение и отсутствие ключа — дефолт Lit.
+    ok = ok && apply_ini("[scene]\nview_mode = bogus\n").view_mode == ViewMode::Lit;
+    ok = ok && apply_ini("[scene]\nshow_grid = true\n").view_mode == ViewMode::Lit;
+    // Миграция: легаси wireframe = true без view_mode → каркас.
+    ok = ok && apply_ini("[scene]\nwireframe = true\n").view_mode == ViewMode::Wireframe;
+    // view_mode важнее легаси wireframe.
+    ok = ok && apply_ini("[scene]\nwireframe = true\nview_mode = unlit\n").view_mode == ViewMode::Unlit;
+    // Строковое имя режима — обратное разбору.
+    ok = ok && std::string(view_mode_to_string(ViewMode::UnlitAo)) == "unlit_ao";
+    // [ssao]: переопределение, clamp выборок, дефолты без секции.
+    const Settings ssao = apply_ini("[ssao]\nradius = 1.5\nbias = 0.1\nintensity = 0.5\nsamples = 999\n");
+    ok = ok && near(ssao.ssao_radius, 1.5f) && near(ssao.ssao_bias, 0.1f);
+    ok = ok && near(ssao.ssao_intensity, 0.5f) && ssao.ssao_samples == 64;
+    ok = ok && apply_ini("[ssao]\nsamples = 0\n").ssao_samples == 1;
+    ok = ok && near(d.ssao_radius, 0.5f) && near(d.ssao_bias, 0.025f);
+    ok = ok && near(d.ssao_intensity, 1.0f) && d.ssao_samples == 32;
+
     std::remove(path);
     std::printf(ok ? "PASS: конфиг читается, дефолты сохраняются\n"
                    : "FAIL: проблема с парсером конфига\n");

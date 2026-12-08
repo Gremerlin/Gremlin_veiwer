@@ -102,13 +102,17 @@ int main() {
 
     // --- Drag ползунка LENS до правого края: focal_mm → lens_max (200) ---
     // Прямоугольник ползунка вычисляем из окна и метрик стиля: layout полосы
-    // фиксирован (draw_top_bar): FILL-текст, ползунок 180, LENS-текст, ползунок 180.
+    // фиксирован (draw_top_bar): «Режим»-текст, выпадашка 200, FILL-текст,
+    // ползунок 180, LENS-текст, ползунок 180.
     ImGuiWindow* top = ImGui::FindWindowByName("##viewer_top_bar");
     const ImGuiStyle& st = ImGui::GetStyle();
     const float slider_w = 180.0f;  // SetNextItemWidth в draw_top_bar
+    const float combo_w = 200.0f;   // ширина выпадашки «Режим»
     const float x0 = top->Pos.x + st.WindowPadding.x;
     const float y0 = top->Pos.y + st.WindowPadding.y;
-    const float lens_x = x0 + ImGui::CalcTextSize("FILL").x + st.ItemSpacing.x
+    const float lens_x = x0 + ImGui::CalcTextSize("Режим").x + st.ItemSpacing.x
+                       + combo_w + st.ItemSpacing.x
+                       + ImGui::CalcTextSize("FILL").x + st.ItemSpacing.x
                        + slider_w + st.ItemSpacing.x
                        + ImGui::CalcTextSize("LENS").x + st.ItemSpacing.x;
     const float slider_h = ImGui::GetFontSize() + st.FramePadding.y * 2.0f;

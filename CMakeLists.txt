@@ -60,13 +60,21 @@ add_library(viewer_lib STATIC
   src/glad.c
   src/goblin.cpp
   src/grid.cpp
+  src/grid_pass.cpp
   src/imgui_panel.cpp
+  src/lit_mode.cpp
+  src/mesh_pass.cpp
   src/model.cpp
   src/model_view.cpp
+  src/render_mode.cpp
   src/renderer.cpp
   src/shader.cpp
+  src/ssao.cpp
   src/texture.cpp
+  src/unlit_ao_mode.cpp
+  src/unlit_mode.cpp
   src/uv_view.cpp
+  src/wireframe_mode.cpp
 )
 
 target_include_directories(viewer_lib PUBLIC
@@ -152,6 +160,12 @@ if(BUILD_TESTING)
   target_link_libraries(animation_test PRIVATE viewer_lib)
   add_test(NAME animation_node COMMAND animation_test ${TEST_ASSETS}/test_anim_node.glb node)
   add_test(NAME animation_skin COMMAND animation_test ${TEST_ASSETS}/test_anim_skin.glb skin)
+
+  # Режимы вида (IRenderMode): Unlit = ровное альбедо, Wireframe = только
+  # рёбра, UnlitAo = SSAO-затенение в щели (пол+стена, относительные проверки).
+  add_executable(view_modes_test tests/view_modes_test.cpp)
+  target_link_libraries(view_modes_test PRIVATE viewer_lib)
+  add_test(NAME view_modes_test COMMAND view_modes_test)
 
   # Сцена UV-развёртки (UvView): CPU-детектор проблем UV + offscreen-отрисовка
   # (фон-текстура, сетка, подсветка out/flipped) + шов ISceneView.

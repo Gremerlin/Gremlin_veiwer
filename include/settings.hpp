@@ -4,6 +4,30 @@
 
 #include <string>
 
+// Режим отображения модели. Каждый режим — отдельная сущность за швом
+// IRenderMode (render_mode.hpp); выпадающий список панели строится из реестра.
+enum class ViewMode { Lit = 0, Wireframe, Unlit, UnlitAo };
+
+// Разбор строки ключа scene.view_mode; неизвестное значение — дефолт.
+inline ViewMode view_mode_from_string(const std::string& v, ViewMode def) {
+    if (v == "lit") return ViewMode::Lit;
+    if (v == "wireframe") return ViewMode::Wireframe;
+    if (v == "unlit") return ViewMode::Unlit;
+    if (v == "unlit_ao") return ViewMode::UnlitAo;
+    return def;
+}
+
+// Строковое имя режима для конфига (обратно view_mode_from_string).
+inline const char* view_mode_to_string(ViewMode m) {
+    switch (m) {
+        case ViewMode::Lit: return "lit";
+        case ViewMode::Wireframe: return "wireframe";
+        case ViewMode::Unlit: return "unlit";
+        case ViewMode::UnlitAo: return "unlit_ao";
+    }
+    return "lit";
+}
+
 // ---------------------------------------------------------------------------
 // Settings — все настраиваемые параметры просмотрщика в одной структуре.
 //
@@ -40,7 +64,13 @@ struct Settings {
     int grid_divisions = 20;         // число делений сетки по каждой оси
     glm::vec3 grid_color{0.28f, 0.30f, 0.34f};  // цвет линий сетки
     bool show_grid = true;           // показывать сетку (клавиша G)
-    bool wireframe = false;          // каркасный режим (клавиша W)
+    ViewMode view_mode = ViewMode::Lit;  // режим вида (выпадашка панели; W: Lit↔Wireframe)
+
+    // [ssao] — экранное затенение (режим «Без света + AO»)
+    float ssao_radius = 0.5f;        // радиус выборки в мировых единицах
+    float ssao_bias = 0.025f;        // отступ по глубине (против самозатенения)
+    float ssao_intensity = 1.0f;     // сила AO: 0 — выключен, 1 — полностью
+    int ssao_samples = 32;           // число выборок полусферы (1..64)
 
     // [model] — модель по умолчанию
     // Относительный путь (от папки конфига) или абсолютный. Пусто = гоблин.

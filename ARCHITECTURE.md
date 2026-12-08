@@ -32,7 +32,17 @@ main.cpp (~10 строк)
         ├─ ModelView (model_view) ── 3D-вид, владеет инструментами:
         │    ├─ OrbitCamera (camera)   ── yaw/pitch/distance, Z-up
         │    ├─ Grid (grid)            ── фиксированная сетка XY
-        │    ├─ Renderer (renderer)    ── фон/свет/меши/GPU-скиннинг
+        │    ├─ Renderer (renderer)    ── оркестратор кадра: фон, матрицы,
+        │    │    │                       выбор активного режима вида
+        │    │    └─ IRenderMode (render_mode) ── ШОВ режимов + реестр + фабрика
+        │    │         ├─ LitMode (lit_mode)           ── «Свет»
+        │    │         ├─ WireframeMode (wireframe_mode) ── «Каркас»
+        │    │         ├─ UnlitMode (unlit_mode)       ── «Без света»
+        │    │         └─ UnlitAoMode (unlit_ao_mode)  ── «Без света + AO»
+        │    │              техники (режим владеет своими):
+        │    │              MeshPass (mesh_pass) ── forward-рендер мешей
+        │    │              GridPass (grid_pass) ── сетка
+        │    │              SsaoPass (ssao)      ── G-буфер→SSAO→blur→композит
         │    ├─ ViewGizmo (gizmo)      ── куб видов, пикинг
         │    └─ UiPanel (ui_panel)     ── ШОВ панели, создаёт фабрикой
         │         │                     create_panel() по panel.backend
@@ -55,11 +65,13 @@ GlPanel, UvView. **font** — растровый шрифт 5x7 для GlPanel �
 | `ModelView` | Model&, Settings& (ссылки на ядро), camera/grid/renderer/gizmo, интерфейс UiPanel | конкретный backend панели (выбирает фабрика) |
 | `UvView` | const Model&, const Settings&, Shader | камера, панель, гизмо |
 | `Model` | SceneData, AnimationPlayer, IModelLoader (через фабрику), texture | Assimp напрямую |
-| `Renderer` | const Model&, const Settings&, OrbitCamera, Grid, Shader | UI, загрузчик |
+| `Renderer` | OrbitCamera, Grid, IRenderMode (через реестр/фабрику), FrameContext | как режимы рисуют, UI, загрузчик |
+| `IRenderMode`-режимы | FrameContext (const Model&/Grid&/Settings& + матрицы), свои техники | окно, ввод, UI, другие режимы |
+| `MeshPass`/`GridPass`/`SsaoPass` | FrameContext, Shader, GL | режимы-владельцы, UI, ядро |
 | `GlPanel` / `ImGuiPanel` | Settings& и AnimationPlayer* (читают/пишут напрямую) | сцены, рендер, ядро |
 | `AssimpLoader` | Assimp, SceneData | GL, ядро, рендер |
 
-## Три шва для расширения
+## Четыре шва для расширения
 
 1. **ISceneView** (scene_view.hpp) — новый режим = класс-наследник в своих
    файлах + одна строка регистрации в `Application::init_modules`
@@ -72,6 +84,12 @@ GlPanel, UvView. **font** — растровый шрифт 5x7 для GlPanel �
    `create_panel()` (объявлена в ui_panel.hpp, определена в imgui_panel.cpp).
    Выбор — только ключ `panel.backend` в viewer.ini (`imgui` дефолт, `gl`).
    Панель создаёт и владеет СЦЕНА (ModelView), ядро панель не рисует.
+4. **IRenderMode** (render_mode.hpp) — новый режим вида = наследник в своих
+   файлах (владеет своими техниками: MeshPass/GridPass/SsaoPass) + значение
+   `ViewMode` + запись в `render_mode_registry()` + ветка в
+   `create_render_mode()`. Renderer создаёт все режимы из реестра в init и
+   делегирует кадру активному (`Settings::view_mode`); выпадашка ImGuiPanel
+   строится из реестра и подхватывает новый режим автоматически.
 
 Другие точки расширения:
 - **Файл-менеджер/каталог моделей**: вызывает `Application::load_model(path)`.
@@ -86,7 +104,10 @@ viewer.ini → Config → Settings ─┐
                                 │
 Application::frame(): dt → AnimationPlayer → Model::update_pose()
                       → активная сцена.draw(w, h)
-                          ModelView: Renderer(model, camera, settings) → гизмо → панель
+                          ModelView: Renderer → активный IRenderMode
+                                     (Lit/Wire/Unlit: сетка+меши;
+                                      UnlitAo: SsaoPass → сетка поверх)
+                                     → гизмо → панель
                           UvView:    текстура меша + UV-сетка (build_uv_lines)
 ```
 
@@ -114,4 +135,5 @@ Application::frame(): dt → AnimationPlayer → Model::update_pose()
   и настройки вида (G/W, ползунки). Геометрию модели только читает —
   Renderer принимает `const Model&`.
 - **Renderer — чистый рисовальщик**: `const Model&`, `const Settings&`,
-  ничего не меняет.
+  ничего не меняет. Режимы получают те же данные через `FrameContext`
+  (const-ссылки + матрицы камеры) и тоже только рисуют.

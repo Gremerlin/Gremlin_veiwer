@@ -46,6 +46,7 @@ void ModelView::init(int fb_w, int fb_h) {
 
 void ModelView::destroy() {
     if (panel_) panel_->destroy();
+    renderer_.destroy();
     gizmo_.destroy();
     grid_.destroy();
     if (cursor_arrow_) glfwDestroyCursor(cursor_arrow_);
@@ -148,7 +149,12 @@ void ModelView::on_key(int key, int action, int mods) {
     if (action != GLFW_PRESS) return;
     // Панель удерживает клавиатуру (ввод текста в GUI) — горячие клавиши молчат.
     if (panel_->wants_keyboard()) return;
-    if (key == GLFW_KEY_W) settings_.wireframe = !settings_.wireframe;
+    // W: Lit↔Wireframe; из Unlit/Unlit+AO — в каркас, обратно — в свет.
+    if (key == GLFW_KEY_W) {
+        settings_.view_mode = settings_.view_mode == ViewMode::Wireframe
+                                  ? ViewMode::Lit
+                                  : ViewMode::Wireframe;
+    }
     if (key == GLFW_KEY_G) settings_.show_grid = !settings_.show_grid;
     if (key == GLFW_KEY_F) frame_model();   // вписать, сохранив поворот
     if (key == GLFW_KEY_R) reset_camera();  // полный сброс вида

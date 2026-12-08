@@ -24,6 +24,10 @@ void Shader::set_vec3(const char* name, const glm::vec3& v) const {
     glUniform3fv(glGetUniformLocation(id, name), 1, glm::value_ptr(v));
 }
 
+void Shader::set_vec2(const char* name, const glm::vec2& v) const {
+    glUniform2fv(glGetUniformLocation(id, name), 1, glm::value_ptr(v));
+}
+
 void Shader::set_int(const char* name, int v) const {
     glUniform1i(glGetUniformLocation(id, name), v);
 }
