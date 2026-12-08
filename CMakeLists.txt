@@ -54,15 +54,12 @@ add_library(viewer_lib STATIC
   src/assimp_loader.cpp
   src/camera.cpp
   src/config.cpp
-  src/file_manager_view.cpp
   src/font.cpp
-  src/gl_file_list.cpp
   src/gl_panel.cpp
   src/gizmo.cpp
   src/glad.c
   src/goblin.cpp
   src/grid.cpp
-  src/imgui_file_list.cpp
   src/imgui_panel.cpp
   src/model.cpp
   src/model_view.cpp
@@ -161,10 +158,4 @@ if(BUILD_TESTING)
   add_executable(uv_view_test tests/uv_view_test.cpp)
   target_link_libraries(uv_view_test PRIVATE viewer_lib)
   add_test(NAME uv_view_test COMMAND uv_view_test ${TEST_ASSETS}/test_quad.glb)
-
-  # Сцена-файл-менеджер (FileManagerView): CPU-листинг scan_model_dir
-  # (фильтр моделей, порядок) + offscreen-отрисовка/навигация + шов ISceneView.
-  add_executable(file_manager_test tests/file_manager_test.cpp)
-  target_link_libraries(file_manager_test PRIVATE viewer_lib)
-  add_test(NAME file_manager_test COMMAND file_manager_test)
 endif()

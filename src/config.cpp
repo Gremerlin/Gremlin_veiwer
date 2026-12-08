@@ -142,10 +142,4 @@ void Config::apply(Settings& s) const {
     s.uv_out_color = get_vec3("uv", "out_color", s.uv_out_color);
     s.uv_flipped_color = get_vec3("uv", "flipped_color", s.uv_flipped_color);
     s.uv_fill_percent = get_float("uv", "fill_percent", s.uv_fill_percent);
-
-    s.fm_background = get_vec3("filemanager", "background", s.fm_background);
-    s.fm_text_color = get_vec3("filemanager", "text_color", s.fm_text_color);
-    s.fm_dir_color = get_vec3("filemanager", "dir_color", s.fm_dir_color);
-    s.fm_select_color = get_vec3("filemanager", "select_color", s.fm_select_color);
-    s.fm_start_dir = get_string("filemanager", "start_dir", s.fm_start_dir);
 }
