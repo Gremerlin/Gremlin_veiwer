@@ -1,5 +1,6 @@
 #include "app.hpp"
 #include "config.hpp"
+#include "desktop_integration.hpp"
 #include "goblin.hpp"
 #include "model_view.hpp"
 #include "uv_view.hpp"
@@ -26,7 +27,14 @@ int Application::run(int argc, char** argv) {
     // и стартовую модель, и вид сцен («как они должны выглядеть»).
     // Нет файла/ключа — работают дефолты Settings.
     Config cfg;
-    cfg.load("config/viewer.ini");
+    if (!cfg.load("config/viewer.ini")) {
+        // Запуск не из корня репозитория (двойной клик/xdg-open): ищем конфиг
+        // рядом с exe — <exe_dir>/../config/viewer.ini. Абсолютный путь делает
+        // dir_ абсолютным, поэтому default_model резолвится от папки конфига.
+        const std::string exe = executable_path();
+        if (!exe.empty())
+            cfg.load(exe.substr(0, exe.find_last_of('/')) + "/../config/viewer.ini");
+    }
     cfg.apply(settings_);
     config_dir_ = cfg.dir();
 
@@ -242,6 +250,9 @@ void Application::on_scroll(double yoff) {
 
 void Application::on_key(int key, int action, int mods) {
     if (action != GLFW_PRESS) return;
+    // UI сцены удерживает клавиатуру (открыт диалог/поле ввода) — глобальные
+    // клавиши молчат: Esc закрывает диалог средствами ImGui, а не приложение.
+    if (scenes_[active_]->ui_wants_keyboard()) return;
     // Глобальные клавиши ядра (перехватываются до передачи сцене).
     if (key == GLFW_KEY_ESCAPE) {
         glfwSetWindowShouldClose(window_, GLFW_TRUE);

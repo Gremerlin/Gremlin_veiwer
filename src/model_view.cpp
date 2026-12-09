@@ -23,6 +23,9 @@ void ModelView::init(int fb_w, int fb_h) {
     panel_->init();
     // Панель управляет проигрыванием анимаций модели (нижняя полоса).
     panel_->bind_animation(&model_.player);
+    // Кнопка «Ассоциации…»: сцена владеет регистрацией, панель вызывает её сама.
+    desktop_ = create_desktop_integration();
+    panel_->bind_desktop_integration(desktop_.get());
     cursor_arrow_ = glfwCreateStandardCursor(GLFW_ARROW_CURSOR);
     cursor_hand_ = glfwCreateStandardCursor(GLFW_HAND_CURSOR);
 
@@ -89,6 +92,10 @@ void ModelView::draw(int fb_w, int fb_h) {
 
 std::string ModelView::title() const {
     return "";   // 3D-вид: заголовок — просто путь к модели (как раньше)
+}
+
+bool ModelView::ui_wants_keyboard() const {
+    return panel_ && panel_->wants_keyboard();
 }
 
 // ---------------------------------------------------------------------------

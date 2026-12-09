@@ -2,6 +2,10 @@
 
 #include "ui_panel.hpp"
 
+#include <atomic>
+#include <string>
+#include <thread>
+
 struct GLFWwindow;
 class AnimationPlayer;
 
@@ -58,6 +62,9 @@ public:
     // Привязать плеер анимаций модели (nullptr = нижняя полоса скрыта).
     void bind_animation(AnimationPlayer* player) override { player_ = player; }
 
+    // Привязать регистрацию ассоциаций файлов (nullptr = кнопки нет).
+    void bind_desktop_integration(IDesktopIntegration* di) override { desktop_ = di; }
+
 private:
     // Загрузить TTF-шрифт с кириллицей (один раз, при первой отрисовке).
     // Нет файла — встроенный шрифт ImGui (латиница) + предупреждение в консоль.
@@ -69,8 +76,26 @@ private:
     // Нижняя полоса анимаций: контролы плеера (вызывается при наличии клипов).
     void draw_anim_bar(int fb_w, int fb_h);
 
+    // Модальный диалог ассоциаций файлов (вопрос / зарегистрировано /
+    // путь устарел + итог действия). Вызывается внутри окна верхней полосы.
+    void draw_assoc_modal();
+
+    // Запустить регистрацию (removed=false) или отмену (true) в фоновой нити:
+    // утилиты могут работать секунды — UI не блокируем, показываем «идёт…».
+    void start_assoc_action(bool removed);
+
     GLFWwindow* window_ = nullptr;       // окно приложения (не владеет)
     AnimationPlayer* player_ = nullptr;  // плеер модели (не владеет)
+    IDesktopIntegration* desktop_ = nullptr;  // регистрация ассоциаций (не владеет)
+    // Действие в диалоге ассоциаций: фоновая нить + итог register/unregister.
+    // Результат (ok/error/removed) читается UI только после join нити.
+    std::thread assoc_worker_;
+    std::atomic<bool> assoc_finished_{false};
+    bool assoc_busy_ = false;            // нить работает: экран «идёт…»
+    bool assoc_done_ = false;            // показать итог действия
+    bool assoc_ok_ = false;
+    bool assoc_removed_ = false;         // итог — удаление (иначе регистрация)
+    std::string assoc_error_;
     bool initialized_ = false;           // init() выполнен (защита destroy)
     bool font_ready_ = false;            // шрифт уже загружен
     bool last_capture_ = false;          // прошлый захват мыши (для update_hover)

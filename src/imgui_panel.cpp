@@ -8,6 +8,7 @@
 #include "imgui_impl_opengl3.h"
 
 #include "animation.hpp"
+#include "desktop_integration.hpp"
 #include "gl_panel.hpp"
 #include "render_mode.hpp"
 #include "settings.hpp"
@@ -66,6 +67,8 @@ void ImGuiPanel::init() {
 }
 
 void ImGuiPanel::destroy() {
+    // Фоновая нить ассоциаций должна завершиться до разрушения панели/ядра.
+    if (assoc_worker_.joinable()) assoc_worker_.join();
     if (!initialized_) return;
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();  // восстанавливает прежние колбэки GLFW (Application)
@@ -140,6 +143,17 @@ void ImGuiPanel::draw_top_bar(int fb_w, Settings& s) {
         s.view_mode = static_cast<ViewMode>(mode);
     ImGui::SameLine();
 
+    // Ассоциации файлов: кнопка открывает модальный диалог регистрации
+    // (только при привязанной интеграции — bind_desktop_integration).
+    if (desktop_) {
+        if (ImGui::Button("Ассоциации…")) {
+            assoc_done_ = false;
+            assoc_error_.clear();
+            ImGui::OpenPopup("Ассоциации файлов###assoc_modal");
+        }
+        ImGui::SameLine();
+    }
+
     // FILL — интенсивность заполняющего света. SliderFloat читает и пишет
     // значение прямо в Settings (единый источник правды, как у GlPanel).
     ImGui::AlignTextToFramePadding();
@@ -156,7 +170,107 @@ void ImGuiPanel::draw_top_bar(int fb_w, Settings& s) {
     ImGui::SetNextItemWidth(180.0f);
     ImGui::SliderFloat("##lens", &s.focal_mm, s.lens_min, s.lens_max, "%.0f mm");
 
+    // Диалог ассоциаций — на том же уровне popup-стека, где был OpenPopup.
+    draw_assoc_modal();
+
     ImGui::End();
+}
+
+void ImGuiPanel::start_assoc_action(bool removed) {
+    assoc_removed_ = removed;   // для экрана «идёт…» пишет UI-нить, не воркер
+    assoc_error_.clear();
+    assoc_done_ = false;
+    assoc_busy_ = true;
+    assoc_finished_.store(false, std::memory_order_relaxed);
+    // Утилиты (xdg-mime и др.) могут работать секунды — только в фоновой нити,
+    // иначе окно приложения «не отвечает» всё время регистрации.
+    assoc_worker_ = std::thread([this, removed] {
+        assoc_ok_ = removed ? desktop_->unregister_associations(assoc_error_)
+                            : desktop_->register_associations(assoc_error_);
+        assoc_finished_.store(true, std::memory_order_release);
+    });
+}
+
+void ImGuiPanel::draw_assoc_modal() {
+    if (!desktop_) return;
+    if (!ImGui::BeginPopupModal("Ассоциации файлов###assoc_modal", nullptr,
+                                ImGuiWindowFlags_AlwaysAutoResize |
+                                ImGuiWindowFlags_NoSavedSettings))
+        return;
+
+    // Идёт фоновая регистрация/отмена: UI не блокируем, диалог не закрываем.
+    if (assoc_busy_) {
+        if (assoc_finished_.load(std::memory_order_acquire)) {
+            assoc_worker_.join();   // результат (ok/error) читается только после join
+            assoc_busy_ = false;
+            assoc_done_ = true;
+        } else {
+            ImGui::TextUnformatted(assoc_removed_ ? "Удаление ассоциаций…"
+                                                  : "Регистрация ассоциаций…");
+            ImGui::EndPopup();
+            return;
+        }
+    }
+
+    // Esc закрывает диалог. ImGui без keyboard-навигации сам модалки по Esc
+    // не закрывает, а ядро в это время Esc не обрабатывает (wants_keyboard).
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+
+    ImGui::PushTextWrapPos(ImGui::GetFontSize() * 26.0f);
+
+    // Итог действия (регистрация/удаление): успех или текст ошибки.
+    if (assoc_done_) {
+        if (assoc_ok_) {
+            ImGui::TextUnformatted(assoc_removed_
+                                       ? "Готово: ассоциации удалены."
+                                       : "Готово: ассоциации зарегистрированы.");
+            ImGui::PopTextWrapPos();
+            // OK возвращает к актуальному состоянию диалога.
+            if (ImGui::Button("OK", ImVec2(120.0f, 0.0f))) assoc_done_ = false;
+        } else {
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.35f, 0.35f, 1.0f));
+            ImGui::TextWrapped("Не удалось: %s", assoc_error_.c_str());
+            ImGui::PopStyleColor();
+            ImGui::PopTextWrapPos();
+            if (ImGui::Button("Закрыть", ImVec2(120.0f, 0.0f))) {
+                assoc_done_ = false;
+                ImGui::CloseCurrentPopup();
+            }
+        }
+        ImGui::EndPopup();
+        return;
+    }
+
+    // Экран по состоянию регистрации: вопрос / зарегистрировано / путь устарел.
+    const std::string exe = executable_path();
+    const AssocState st = desktop_->state();
+    if (st == AssocState::None) {
+        ImGui::TextUnformatted("Хотите, чтобы файлы форматов моделей открывались в Gremlin Viewer?");
+        ImGui::TextDisabled("Форматы: OBJ, glTF/GLB, FBX, STL, PLY, DAE");
+        ImGui::TextDisabled("Программа: %s", exe.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Да", ImVec2(120.0f, 0.0f))) start_assoc_action(false);
+        ImGui::SameLine();
+        if (ImGui::Button("Нет", ImVec2(120.0f, 0.0f))) ImGui::CloseCurrentPopup();
+    } else if (st == AssocState::Current) {
+        ImGui::TextUnformatted("Ассоциации зарегистрированы для текущего пользователя.");
+        ImGui::TextDisabled("Программа: %s", exe.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Отменить ассоциации")) start_assoc_action(true);
+        ImGui::SameLine();
+        if (ImGui::Button("Закрыть", ImVec2(120.0f, 0.0f))) ImGui::CloseCurrentPopup();
+    } else {  // Stale: программу перенесли — запись указывает на старый путь
+        ImGui::TextUnformatted("Ассоциации указывают на старое место программы.");
+        ImGui::TextDisabled("Текущий путь: %s", exe.c_str());
+        ImGui::PopTextWrapPos();
+        if (ImGui::Button("Перерегистрировать")) start_assoc_action(false);
+        ImGui::SameLine();
+        if (ImGui::Button("Отменить ассоциации")) start_assoc_action(true);
+        ImGui::SameLine();
+        if (ImGui::Button("Закрыть", ImVec2(120.0f, 0.0f))) ImGui::CloseCurrentPopup();
+    }
+
+    ImGui::EndPopup();
 }
 
 void ImGuiPanel::draw_anim_bar(int fb_w, int fb_h) {
@@ -223,8 +337,10 @@ bool ImGuiPanel::on_scroll(double) {
 }
 
 bool ImGuiPanel::wants_keyboard() const {
-    // Идёт ввод текста в поле ImGui — горячие клавиши приложения молчат.
-    return ImGui::GetIO().WantCaptureKeyboard;
+    // Идёт ввод текста в поле ImGui ИЛИ открыт попап/модалка — горячие клавиши
+    // приложения молчат: Esc закрывает диалог средствами ImGui, а не приложение.
+    return ImGui::GetIO().WantCaptureKeyboard ||
+           ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 }
 
 bool ImGuiPanel::update_hover(double, double, int, int) {

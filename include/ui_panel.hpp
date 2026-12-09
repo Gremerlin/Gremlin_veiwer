@@ -4,6 +4,7 @@
 
 struct Settings;
 class AnimationPlayer;
+class IDesktopIntegration;
 struct GLFWwindow;
 
 // ---------------------------------------------------------------------------
@@ -65,6 +66,11 @@ public:
     // меняет его напрямую — по аналогии с Settings для ползунков.
     // Реализации без контролов анимаций могут игнорировать (дефолт — no-op).
     virtual void bind_animation(AnimationPlayer* player) { (void)player; }
+
+    // Привязать регистрацию ассоциаций файлов (кнопка «Ассоциации…» и диалог).
+    // Панель вызывает методы сама; nullptr = кнопки нет. Реализации без этой
+    // кнопки могут игнорировать (дефолт — no-op, как у bind_animation).
+    virtual void bind_desktop_integration(IDesktopIntegration* di) { (void)di; }
 };
 
 // ---------------------------------------------------------------------------

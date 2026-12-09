@@ -44,10 +44,13 @@ main.cpp (~10 строк)
         │    │              GridPass (grid_pass) ── сетка
         │    │              SsaoPass (ssao)      ── G-буфер→SSAO→blur→композит
         │    ├─ ViewGizmo (gizmo)      ── куб видов, пикинг
-        │    └─ UiPanel (ui_panel)     ── ШОВ панели, создаёт фабрикой
-        │         │                     create_panel() по panel.backend
-        │         ├─ GlPanel (gl_panel)      ── самописная, шрифт 5x7
-        │         └─ ImGuiPanel (imgui_panel) ── Dear ImGui, кириллица
+        │    ├─ UiPanel (ui_panel)     ── ШОВ панели, создаёт фабрикой
+        │    │    │                     create_panel() по panel.backend
+        │    │    ├─ GlPanel (gl_panel)      ── самописная, шрифт 5x7
+        │    │    └─ ImGuiPanel (imgui_panel) ── Dear ImGui, кириллица
+        │    └─ IDesktopIntegration (desktop_integration) ── ШОВ ассоциаций
+        │         файлов: регистрация/отмена per-user, фабрика выбирает ОС
+        │         (сейчас Linux); панель вызывает через bind_desktop_integration
         │
         └─ UvView (uv_view) ── UV-развёртка: свой Shader + build_uv_lines
                                (CPU-детектор проблем), панели/гизмо нет
@@ -68,10 +71,11 @@ GlPanel, UvView. **font** — растровый шрифт 5x7 для GlPanel �
 | `Renderer` | OrbitCamera, Grid, IRenderMode (через реестр/фабрику), FrameContext | как режимы рисуют, UI, загрузчик |
 | `IRenderMode`-режимы | FrameContext (const Model&/Grid&/Settings& + матрицы), свои техники | окно, ввод, UI, другие режимы |
 | `MeshPass`/`GridPass`/`SsaoPass` | FrameContext, Shader, GL | режимы-владельцы, UI, ядро |
-| `GlPanel` / `ImGuiPanel` | Settings& и AnimationPlayer* (читают/пишут напрямую) | сцены, рендер, ядро |
+| `GlPanel` / `ImGuiPanel` | Settings& и AnimationPlayer* (читают/пишут напрямую); ImGuiPanel ещё IDesktopIntegration* (bind) | сцены, рендер, ядро |
+| `IDesktopIntegration` | файловая система per-user (~/.local/share, ~/.config), update-desktop-database (базу MIME намеренно не пересобирает) | UI, ядро, рендер |
 | `AssimpLoader` | Assimp, SceneData | GL, ядро, рендер |
 
-## Четыре шва для расширения
+## Пять швов для расширения
 
 1. **ISceneView** (scene_view.hpp) — новый режим = класс-наследник в своих
    файлах + одна строка регистрации в `Application::init_modules`
@@ -90,6 +94,12 @@ GlPanel, UvView. **font** — растровый шрифт 5x7 для GlPanel �
    `create_render_mode()`. Renderer создаёт все режимы из реестра в init и
    делегирует кадру активному (`Settings::view_mode`); выпадашка ImGuiPanel
    строится из реестра и подхватывает новый режим автоматически.
+5. **IDesktopIntegration** (desktop_integration.hpp) — ассоциации файлов
+   новой ОС = наследник + ветка в `create_desktop_integration()` (выбор ОС
+   только в фабрике). Владеет сцена ModelView, панель вызывает через
+   `bind_desktop_integration` (образец bind_animation). UI/ядро не меняются.
+   Дизайн Windows-реализации — в комментарии к шву. Чистая утилита
+   `executable_path()` используется и ядром (поиск конфига рядом с exe).
 
 Другие точки расширения:
 - **Файл-менеджер/каталог моделей**: вызывает `Application::load_model(path)`.

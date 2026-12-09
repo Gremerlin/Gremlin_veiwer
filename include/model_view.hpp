@@ -4,6 +4,7 @@
 #include <GLFW/glfw3.h>
 
 #include "camera.hpp"
+#include "desktop_integration.hpp"
 #include "gizmo.hpp"
 #include "grid.hpp"
 #include "model.hpp"
@@ -61,6 +62,7 @@ public:
                          double x, double y, int fb_w, int fb_h) override;
     void on_scroll(double yoff, double x, double y, int fb_w, int fb_h) override;
     std::string title() const override;   // 3D-вид ничего не добавляет
+    bool ui_wants_keyboard() const override;   // панель удерживает клавиатуру (диалог)
 
 private:
     // Плавный снап к виду грани гизмо (~0.3 с, smoothstep).
@@ -88,6 +90,8 @@ private:
     Renderer renderer_;
     ViewGizmo gizmo_;
     std::unique_ptr<UiPanel> panel_;   // backend выбирает фабрика по конфигу
+    // Регистрация ассоциаций файлов: сцена владеет, панель вызывает через bind.
+    std::unique_ptr<IDesktopIntegration> desktop_;
     ViewAnim anim_;
 
     GLFWcursor* cursor_arrow_ = nullptr;

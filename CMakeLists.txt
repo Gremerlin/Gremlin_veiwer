@@ -54,6 +54,7 @@ add_library(viewer_lib STATIC
   src/assimp_loader.cpp
   src/camera.cpp
   src/config.cpp
+  src/desktop_integration.cpp
   src/font.cpp
   src/gl_panel.cpp
   src/gizmo.cpp
@@ -141,6 +142,20 @@ if(BUILD_TESTING)
   add_executable(config_test tests/config_test.cpp)
   target_link_libraries(config_test PRIVATE viewer_lib)
   add_test(NAME config_test COMMAND config_test)
+
+  # Ассоциации файлов (без GL и без записи в систему): генерация .desktop и
+  # MIME-пакета, экранирование Exec, чистка mimeapps.list, state() на tmp-базе.
+  add_executable(desktop_integration_test tests/desktop_integration_test.cpp)
+  target_link_libraries(desktop_integration_test PRIVATE viewer_lib)
+  add_test(NAME desktop_integration_test COMMAND desktop_integration_test)
+
+  # Запуск утилит регистрации из GL-процесса с нитями (как приложение):
+  # строго песочница /tmp (подмена XDG_DATA_HOME/XDG_CONFIG_HOME), не система.
+  # Регрессия на зависание fork+exec из многопоточного GL-процесса.
+  add_executable(desktop_spawn_test tests/desktop_spawn_test.cpp)
+  target_link_libraries(desktop_spawn_test PRIVATE viewer_lib)
+  add_test(NAME desktop_spawn_test COMMAND desktop_spawn_test)
+  set_tests_properties(desktop_spawn_test PROPERTIES TIMEOUT 60)
 
   # Камера (без GL): точное вписывание frame (поворот сохраняется, процент
   # заполнения, любые пропорции окна) и полный сброс fit.

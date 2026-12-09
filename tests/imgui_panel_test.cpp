@@ -17,6 +17,7 @@
 #include "imgui_internal.h"  // FindWindowByName (версия ImGui зафиксирована)
 
 #include "animation.hpp"
+#include "desktop_integration.hpp"
 #include "imgui_panel.hpp"
 #include "settings.hpp"
 
@@ -56,6 +57,10 @@ int main() {
 
     ImGuiPanel panel(window);
     panel.init();
+    // Привязка регистрации ассоциаций добавляет кнопку «Ассоциации…» в полосу.
+    // Ничего не регистрирует: запись в систему только по «Да» в диалоге.
+    auto di = create_desktop_integration();
+    panel.bind_desktop_integration(di.get());
     Settings s;  // дефолты: fill=0.35, focal=50, шрифт DejaVu с кириллицей
     panel.draw(W, H, s);  // кадр 0: новое окно измеряет авто-высоту (скрыто)
     panel.draw(W, H, s);  // кадр 1: полоса видна
@@ -102,16 +107,18 @@ int main() {
 
     // --- Drag ползунка LENS до правого края: focal_mm → lens_max (200) ---
     // Прямоугольник ползунка вычисляем из окна и метрик стиля: layout полосы
-    // фиксирован (draw_top_bar): «Режим»-текст, выпадашка 200, FILL-текст,
-    // ползунок 180, LENS-текст, ползунок 180.
+    // фиксирован (draw_top_bar): «Режим»-текст, выпадашка 200, кнопка
+    // «Ассоциации…», FILL-текст, ползунок 180, LENS-текст, ползунок 180.
     ImGuiWindow* top = ImGui::FindWindowByName("##viewer_top_bar");
     const ImGuiStyle& st = ImGui::GetStyle();
     const float slider_w = 180.0f;  // SetNextItemWidth в draw_top_bar
     const float combo_w = 200.0f;   // ширина выпадашки «Режим»
+    const float btn_w = ImGui::CalcTextSize("Ассоциации…").x + st.FramePadding.x * 2.0f;
     const float x0 = top->Pos.x + st.WindowPadding.x;
     const float y0 = top->Pos.y + st.WindowPadding.y;
     const float lens_x = x0 + ImGui::CalcTextSize("Режим").x + st.ItemSpacing.x
                        + combo_w + st.ItemSpacing.x
+                       + btn_w + st.ItemSpacing.x
                        + ImGui::CalcTextSize("FILL").x + st.ItemSpacing.x
                        + slider_w + st.ItemSpacing.x
                        + ImGui::CalcTextSize("LENS").x + st.ItemSpacing.x;
@@ -127,6 +134,26 @@ int main() {
     io.AddMouseButtonEvent(0, false);
     panel.draw(W, H, s);                       // отпускание
     const bool lens_drag = r.Max.x > r.Min.x && std::fabs(s.focal_mm - s.lens_max) < 2.0f;
+
+    // --- Кнопка «Ассоциации…»: клик открывает модалку, Esc закрывает её ---
+    // («Да» не нажимаем: регистрация в системе в тесте не выполняется.)
+    const float btn_x = x0 + ImGui::CalcTextSize("Режим").x + st.ItemSpacing.x
+                      + combo_w + st.ItemSpacing.x;
+    io.AddMousePosEvent(btn_x + btn_w * 0.5f, y0 + slider_h * 0.5f);
+    panel.draw(W, H, s);                       // hover
+    io.AddMouseButtonEvent(0, true);
+    panel.draw(W, H, s);                       // нажатие
+    io.AddMouseButtonEvent(0, false);
+    panel.draw(W, H, s);                       // отпускание: Button → OpenPopup
+    // Вне кадра IsPopupOpen по имени небезопасен (пустой ID-стек) — AnyPopup.
+    const bool assoc_open = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+    // Открытая модалка удерживает клавиатуру: Esc не должен закрыть приложение.
+    const bool assoc_kbd = panel.wants_keyboard();
+    io.AddKeyEvent(ImGuiKey_Escape, true);
+    panel.draw(W, H, s);                       // ImGui сам закрывает попап по Esc
+    io.AddKeyEvent(ImGuiKey_Escape, false);
+    panel.draw(W, H, s);
+    const bool assoc_closed = !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 
     // --- Нижняя полоса анимаций: появляется только при наличии клипов ---
     std::vector<SceneAnimation> clips(1);
@@ -147,12 +174,15 @@ int main() {
                 capt_cursor, capt_button, capt_scroll, hover_changed, hover_stable);
     std::printf("lens_drag=%d focal=%.1f anim_bar=%d anim_window=%d\n",
                 lens_drag, s.focal_mm, anim_bar, anim_window);
+    std::printf("assoc_open=%d assoc_kbd=%d assoc_closed=%d\n",
+                assoc_open, assoc_kbd, assoc_closed);
 
     const bool ok = top_bar > 5000 && cyrillic &&
                     free_cursor && free_scroll && free_hover &&
                     capt_cursor && capt_button && capt_scroll &&
                     hover_changed && hover_stable &&
-                    lens_drag && anim_bar > 3000 && anim_window;
+                    lens_drag && anim_bar > 3000 && anim_window &&
+                    assoc_open && assoc_kbd && assoc_closed;
     std::printf(ok ? "PASS: ImGui-панель рисуется и отдаёт захват ввода\n"
                    : "FAIL: проблема с ImGui-панелью\n");
 
