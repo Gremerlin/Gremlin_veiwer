@@ -114,6 +114,7 @@ void Config::apply(Settings& s) const {
     s.grid_divisions = get_int("scene", "grid_divisions", s.grid_divisions);
     s.grid_color = get_vec3("scene", "grid_color", s.grid_color);
     s.show_grid = get_bool("scene", "show_grid", s.show_grid);
+    s.show_stats = get_bool("scene", "show_stats", s.show_stats);
     // Режим вида: новый строковый ключ; старый scene.wireframe — только миграция.
     const std::string vm = to_lower(get_string("scene", "view_mode", ""));
     if (!vm.empty()) {

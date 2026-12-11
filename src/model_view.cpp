@@ -23,6 +23,8 @@ void ModelView::init(int fb_w, int fb_h) {
     panel_->init();
     // Панель управляет проигрыванием анимаций модели (нижняя полоса).
     panel_->bind_animation(&model_.player);
+    // Оверлей статистики (кнопка «Статистика» / клавиша I): панель читает модель.
+    panel_->bind_model(&model_);
     // Кнопка «Ассоциации…»: сцена владеет регистрацией, панель вызывает её сама.
     desktop_ = create_desktop_integration();
     panel_->bind_desktop_integration(desktop_.get());
@@ -163,6 +165,7 @@ void ModelView::on_key(int key, int action, int mods) {
                                   : ViewMode::Wireframe;
     }
     if (key == GLFW_KEY_G) settings_.show_grid = !settings_.show_grid;
+    if (key == GLFW_KEY_I) settings_.show_stats = !settings_.show_stats;  // статистика модели
     if (key == GLFW_KEY_F) frame_model();   // вписать, сохранив поворот
     if (key == GLFW_KEY_R) reset_camera();  // полный сброс вида
     if (key == GLFW_KEY_SPACE) model_.player.toggle_play();  // анимации: play/pause

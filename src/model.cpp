@@ -55,6 +55,18 @@ void Model::clear() {
     path.clear();
 }
 
+ModelStats Model::stats() const {
+    ModelStats st;
+    st.objects = meshes.size();
+    for (const Mesh& m : meshes) {
+        st.triangles += static_cast<std::size_t>(m.index_count) / 3;
+    }
+    for (GLuint tex : textures_gl) {
+        if (tex) ++st.textures;
+    }
+    return st;
+}
+
 bool Model::load(const std::string& file) {
     // Загрузчик выбирается фабрикой (единственное место знания о Assimp).
     const std::unique_ptr<IModelLoader> loader = create_model_loader();

@@ -1,6 +1,7 @@
 #include "gl_panel.hpp"
 #include "animation.hpp"
 #include "font.hpp"
+#include "model.hpp"
 #include "settings.hpp"
 #include "shader_sources.hpp"
 
@@ -22,6 +23,9 @@ constexpr float kClipX = 236;   // имя клипа
 constexpr float kTimelineX0 = 420;  // начало шкалы времени (конец — от ширины окна)
 constexpr float kTimeRightPad = 138;  // отступ текста времени от правого края
 constexpr float kLabelH = 14;   // высота подписей
+// Кнопка STATS в верхней полосе (правее блока LENS с его значением).
+constexpr float kStatsX = 710;
+constexpr float kStatsW = 84;
 }  // namespace
 
 void GlPanel::init() {
@@ -51,6 +55,7 @@ void GlPanel::init() {
     label_tex_[1] = font5x7::make_text_texture("LENS", white, 4, label_w_[1], label_h_[1]);
     prev_tex_ = font5x7::make_text_texture("PREV", white, 4, prev_w_, prev_h_);
     next_tex_ = font5x7::make_text_texture("NEXT", white, 4, next_w_, next_h_);
+    stats_tex_ = font5x7::make_text_texture("STATS", white, 4, stats_w_, stats_h_);
 }
 
 void GlPanel::destroy() {
@@ -62,6 +67,13 @@ void GlPanel::destroy() {
     if (prev_tex_) glDeleteTextures(1, &prev_tex_);
     if (next_tex_) glDeleteTextures(1, &next_tex_);
     prev_tex_ = next_tex_ = 0;
+    if (stats_tex_) glDeleteTextures(1, &stats_tex_);
+    stats_tex_ = 0;
+    for (ValueTex& vt : stats_lines_) {
+        if (vt.tex) glDeleteTextures(1, &vt.tex);
+        vt.tex = 0;
+        vt.s.clear();
+    }
     for (auto& v : value_) {
         if (v.tex) glDeleteTextures(1, &v.tex);
         v.tex = 0;
@@ -81,6 +93,7 @@ void GlPanel::configure(const Settings& s) {
     max_[0] = s.fill_max;
     min_[1] = s.lens_min;
     max_[1] = s.lens_max;
+    show_stats_ = s.show_stats;
 }
 
 int GlPanel::hit(double mx, double my, int fb_w, int fb_h) const {
@@ -92,6 +105,12 @@ int GlPanel::hit(double mx, double my, int fb_w, int fb_h) const {
         if (mx >= bx + 50 && mx <= bx + 258) return i;
     }
     return -1;
+}
+
+bool GlPanel::hit_stats(double mx, double my, int fb_w, int fb_h) const {
+    (void)fb_w;
+    if (fb_h < bar_height_ || my < 6 || my > bar_height_ - 6) return false;
+    return mx >= kStatsX && mx <= kStatsX + kStatsW;
 }
 
 float GlPanel::value_from_x(int i, double mx, int fb_w) const {
@@ -257,6 +276,10 @@ bool GlPanel::on_mouse_button(int button, int action, double x, double y,
             return true;
         }
     }
+    if (action == GLFW_PRESS && hit_stats(x, y, fb_w, fb_h)) {
+        s.show_stats = !s.show_stats;  // кнопка STATS — то же, что клавиша I
+        return true;
+    }
     if (action == GLFW_PRESS) {
         const int slider = hit(x, y, fb_w, fb_h);
         if (slider < 0) return false;  // мимо ползунков — событие уходит сцене
@@ -276,9 +299,11 @@ bool GlPanel::on_mouse_button(int button, int action, double x, double y,
 bool GlPanel::update_hover(double x, double y, int fb_w, int fb_h) {
     const int h = hit(x, y, fb_w, fb_h);
     const int ha = hit_anim(x, y, fb_w, fb_h);
-    if (h == hover_ && ha == hover_anim_) return false;
+    const bool hs = hit_stats(x, y, fb_w, fb_h);
+    if (h == hover_ && ha == hover_anim_ && hs == hover_stats_) return false;
     hover_ = h;
     hover_anim_ = ha;
+    hover_stats_ = hs;
     return true;
 }
 
@@ -286,6 +311,9 @@ void GlPanel::draw(int fb_w, int fb_h, Settings& s) {
     configure(s);  // геометрия/диапазоны могли поменяться
     const float values[kSliderCount] = {s.fill_intensity, s.focal_mm};
     draw_impl(fb_w, fb_h, values, hover_, drag_);
+    if (s.show_stats && model_) {
+        draw_stats_overlay(fb_w, fb_h);
+    }
     if (player_ && player_->has_clips()) {
         draw_anim_bar(fb_w, fb_h);
     }
@@ -336,6 +364,53 @@ void GlPanel::draw_impl(int fb_w, int fb_h, const float values[kSliderCount], in
         text(proj, vt.tex, vt.w, vt.h, static_cast<float>(bx + 262), static_cast<float>(fb_h - 25), 14.0f);
     }
 
+    // Кнопка STATS: включённый оверлей подсвечен акцентным синим.
+    const float btn_y = static_cast<float>(fb_h - bar_height_) + 6.0f;
+    const float btn_h = static_cast<float>(bar_height_) - 12.0f;
+    const glm::vec4 stats_btn = show_stats_ ? glm::vec4(accent, 0.95f)
+        : hover_stats_ ? glm::vec4(0.30f, 0.32f, 0.38f, 1.0f)
+                       : glm::vec4(0.18f, 0.19f, 0.22f, 0.95f);
+    rect(proj, kStatsX, btn_y, kStatsW, btn_h, stats_btn);
+    const float stats_lw = kLabelH * static_cast<float>(stats_w_) / stats_h_;
+    text(proj, stats_tex_, stats_w_, stats_h_,
+         kStatsX + (kStatsW - stats_lw) * 0.5f, btn_y + (btn_h - kLabelH) * 0.5f, kLabelH);
+
+    glBindVertexArray(0);
+    glDisable(GL_BLEND);
+    glEnable(GL_DEPTH_TEST);
+}
+
+void GlPanel::draw_stats_overlay(int fb_w, int fb_h) {
+    // Шрифт 5x7 знает только заглавную латиницу: TRIS / OBJS / TEX.
+    const ModelStats st = model_->stats();
+    char buf[3][48];
+    std::snprintf(buf[0], sizeof(buf[0]), "TRIS: %zu", st.triangles);
+    std::snprintf(buf[1], sizeof(buf[1]), "OBJS: %zu", st.objects);
+    std::snprintf(buf[2], sizeof(buf[2]), "TEX: %zu", st.textures);
+    float text_w = 0.0f;
+    for (int i = 0; i < 3; ++i) {
+        value_text(stats_lines_[i], buf[i]);
+        text_w = std::max(text_w, kLabelH * static_cast<float>(stats_lines_[i].w) / stats_lines_[i].h);
+    }
+
+    const float pad = 8.0f, line_h = 18.0f;
+    const float box_w = text_w + pad * 2.0f;
+    const float box_h = line_h * 3.0f + pad * 2.0f;
+    const float top = static_cast<float>(fb_h - bar_height_) - 8.0f;  // под полосой
+
+    const glm::mat4 proj = glm::ortho(0.0f, static_cast<float>(fb_w),
+                                      0.0f, static_cast<float>(fb_h), -1.0f, 1.0f);
+    glDisable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    solid_.use();
+    glBindVertexArray(quad_vao_);
+    rect(proj, 8.0f, top - box_h, box_w, box_h, glm::vec4(0.08f, 0.08f, 0.09f, 0.75f));
+    for (int i = 0; i < 3; ++i) {
+        const ValueTex& vt = stats_lines_[i];
+        text(proj, vt.tex, vt.w, vt.h, 8.0f + pad,
+             top - pad - kLabelH - i * line_h, kLabelH);
+    }
     glBindVertexArray(0);
     glDisable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);

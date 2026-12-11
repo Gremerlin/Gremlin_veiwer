@@ -64,6 +64,7 @@ struct Settings {
     int grid_divisions = 20;         // число делений сетки по каждой оси
     glm::vec3 grid_color{0.28f, 0.30f, 0.34f};  // цвет линий сетки
     bool show_grid = true;           // показывать сетку (клавиша G)
+    bool show_stats = false;         // оверлей статистики модели (клавиша I / кнопка панели)
     ViewMode view_mode = ViewMode::Lit;  // режим вида (выпадашка панели; W: Lit↔Wireframe)
 
     // [ssao] — экранное затенение (режим «Без света + AO»)

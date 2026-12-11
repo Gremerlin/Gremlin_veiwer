@@ -10,6 +10,7 @@
 #include "animation.hpp"
 #include "desktop_integration.hpp"
 #include "gl_panel.hpp"
+#include "model.hpp"
 #include "render_mode.hpp"
 #include "settings.hpp"
 
@@ -23,6 +24,7 @@ namespace {
 // этим пользуется offscreen-тест imgui_panel_test.
 constexpr const char* kTopBarName  = "##viewer_top_bar";
 constexpr const char* kAnimBarName = "##viewer_anim_bar";
+constexpr const char* kStatsName   = "##viewer_stats";
 
 // Флаги окна «полоса, приклеенная к краю окна приложения»: без заголовка,
 // без перемещения/resize/сворачивания, без прокрутки, без сохранения позиции.
@@ -114,6 +116,9 @@ void ImGuiPanel::draw(int fb_w, int fb_h, Settings& s) {
     ImGui::NewFrame();
 
     draw_top_bar(fb_w, s);
+    if (s.show_stats && model_) {
+        draw_stats_overlay();
+    }
     if (player_ && player_->has_clips()) {
         draw_anim_bar(fb_w, fb_h);
     }
@@ -154,6 +159,15 @@ void ImGuiPanel::draw_top_bar(int fb_w, Settings& s) {
         ImGui::SameLine();
     }
 
+    // Статистика модели — кнопка-переключатель оверлея (то же, что клавиша I).
+    // Включённое состояние подсвечено цветом активной кнопки.
+    const bool stats_on = s.show_stats;  // клик меняет флаг — Pop по состоянию Push
+    if (stats_on)
+        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+    if (ImGui::Button("Статистика")) s.show_stats = !s.show_stats;
+    if (stats_on) ImGui::PopStyleColor();
+    ImGui::SameLine();
+
     // FILL — интенсивность заполняющего света. SliderFloat читает и пишет
     // значение прямо в Settings (единый источник правды, как у GlPanel).
     ImGui::AlignTextToFramePadding();
@@ -173,6 +187,22 @@ void ImGuiPanel::draw_top_bar(int fb_w, Settings& s) {
     // Диалог ассоциаций — на том же уровне popup-стека, где был OpenPopup.
     draw_assoc_modal();
 
+    top_bar_h_ = ImGui::GetWindowHeight();  // якорь для оверлея статистики
+    ImGui::End();
+}
+
+void ImGuiPanel::draw_stats_overlay() {
+    // Левый верхний угол под верхней полосой (справа сверху — гизмо).
+    // NoInputs: оверлей только показывает числа, мышь проходит к сцене.
+    ImGui::SetNextWindowPos(ImVec2(8.0f, top_bar_h_ + 8.0f));
+    ImGui::SetNextWindowBgAlpha(0.55f);
+    ImGui::Begin(kStatsName, nullptr,
+                 kBarFlags | ImGuiWindowFlags_AlwaysAutoResize |
+                 ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoFocusOnAppearing);
+    const ModelStats st = model_->stats();
+    ImGui::Text("Треугольники: %zu", st.triangles);
+    ImGui::Text("Объекты: %zu", st.objects);
+    ImGui::Text("Текстуры: %zu", st.textures);
     ImGui::End();
 }
 

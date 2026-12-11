@@ -1,6 +1,7 @@
 // Панель ImGuiPanel (Dear ImGui): отрисовка в скрытое окно + FBO.
 // Проверяем: верхняя полоса рисуется, шрифт знает кириллицу, захват ввода
 // (WantCaptureMouse) отдаётся приложению, drag ползунка LENS меняет focal_mm,
+// кнопка «Статистика» переключает оверлей (мышь он не забирает),
 // нижняя полоса анимаций появляется при наличии клипов.
 // Образец структуры — ui_test.cpp (тест старой панели GlPanel).
 //
@@ -19,6 +20,7 @@
 #include "animation.hpp"
 #include "desktop_integration.hpp"
 #include "imgui_panel.hpp"
+#include "model.hpp"
 #include "settings.hpp"
 
 #include <cmath>
@@ -108,17 +110,20 @@ int main() {
     // --- Drag ползунка LENS до правого края: focal_mm → lens_max (200) ---
     // Прямоугольник ползунка вычисляем из окна и метрик стиля: layout полосы
     // фиксирован (draw_top_bar): «Режим»-текст, выпадашка 200, кнопка
-    // «Ассоциации…», FILL-текст, ползунок 180, LENS-текст, ползунок 180.
+    // «Ассоциации…», кнопка «Статистика», FILL-текст, ползунок 180,
+    // LENS-текст, ползунок 180.
     ImGuiWindow* top = ImGui::FindWindowByName("##viewer_top_bar");
     const ImGuiStyle& st = ImGui::GetStyle();
     const float slider_w = 180.0f;  // SetNextItemWidth в draw_top_bar
     const float combo_w = 200.0f;   // ширина выпадашки «Режим»
     const float btn_w = ImGui::CalcTextSize("Ассоциации…").x + st.FramePadding.x * 2.0f;
+    const float stats_btn_w = ImGui::CalcTextSize("Статистика").x + st.FramePadding.x * 2.0f;
     const float x0 = top->Pos.x + st.WindowPadding.x;
     const float y0 = top->Pos.y + st.WindowPadding.y;
     const float lens_x = x0 + ImGui::CalcTextSize("Режим").x + st.ItemSpacing.x
                        + combo_w + st.ItemSpacing.x
                        + btn_w + st.ItemSpacing.x
+                       + stats_btn_w + st.ItemSpacing.x
                        + ImGui::CalcTextSize("FILL").x + st.ItemSpacing.x
                        + slider_w + st.ItemSpacing.x
                        + ImGui::CalcTextSize("LENS").x + st.ItemSpacing.x;
@@ -155,6 +160,50 @@ int main() {
     panel.draw(W, H, s);
     const bool assoc_closed = !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
 
+    // --- Статистика: кнопка переключает оверлей, оверлей не забирает мышь ---
+    // Модель: один квад (2 треугольника) + одна GL-текстура.
+    Model model;
+    std::vector<Vertex> verts(4);
+    model.meshes.push_back(Model::upload(verts, {0, 1, 2, 0, 2, 3}, 0, glm::vec3(0.8f)));
+    GLuint model_tex = 0;
+    glGenTextures(1, &model_tex);
+    model.textures_gl.push_back(model_tex);
+    panel.bind_model(&model);
+    const ModelStats ms = model.stats();
+    const bool stats_counts = ms.triangles == 2 && ms.objects == 1 && ms.textures == 1;
+
+    const float stats_btn_x = x0 + ImGui::CalcTextSize("Режим").x + st.ItemSpacing.x
+                            + combo_w + st.ItemSpacing.x
+                            + btn_w + st.ItemSpacing.x;
+    io.AddMousePosEvent(stats_btn_x + stats_btn_w * 0.5f, y0 + slider_h * 0.5f);
+    panel.draw(W, H, s);                       // hover
+    io.AddMouseButtonEvent(0, true);
+    panel.draw(W, H, s);                       // нажатие
+    io.AddMouseButtonEvent(0, false);
+    panel.draw(W, H, s);                       // отпускание: show_stats = true
+    const bool stats_toggled = s.show_stats;
+    panel.draw(W, H, s);                       // кадр 0 оверлея: измерение (скрыт)
+    glClear(GL_COLOR_BUFFER_BIT);
+    panel.draw(W, H, s);                       // кадр 1: оверлей виден
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    // Оверлей под верхней полосой слева: строки [H-115, H-40) — только он.
+    const int stats_px = count_non_bg(H - 115, H - 40);
+    const bool stats_window = ImGui::FindWindowByName("##viewer_stats") != nullptr;
+    // NoInputs: курсор над оверлеем — событие уходит сцене (вращению).
+    io.AddMousePosEvent(60.0f, 70.0f);
+    panel.draw(W, H, s);
+    const bool stats_no_capture = !panel.on_cursor(60, 70, W, H, s);
+    // Повторный клик выключает оверлей.
+    io.AddMousePosEvent(stats_btn_x + stats_btn_w * 0.5f, y0 + slider_h * 0.5f);
+    panel.draw(W, H, s);
+    io.AddMouseButtonEvent(0, true);
+    panel.draw(W, H, s);
+    io.AddMouseButtonEvent(0, false);
+    panel.draw(W, H, s);
+    panel.draw(W, H, s);
+    const bool stats_off = !s.show_stats &&
+                           ImGui::FindWindowByName("##viewer_stats") == nullptr;
+
     // --- Нижняя полоса анимаций: появляется только при наличии клипов ---
     std::vector<SceneAnimation> clips(1);
     clips[0].name = "Тест";  // кириллица в имени клипа — ImGui её умеет
@@ -176,17 +225,23 @@ int main() {
                 lens_drag, s.focal_mm, anim_bar, anim_window);
     std::printf("assoc_open=%d assoc_kbd=%d assoc_closed=%d\n",
                 assoc_open, assoc_kbd, assoc_closed);
+    std::printf("stats: counts=%d toggled=%d px=%d window=%d no_capture=%d off=%d\n",
+                stats_counts, stats_toggled, stats_px, stats_window,
+                stats_no_capture, stats_off);
 
     const bool ok = top_bar > 5000 && cyrillic &&
                     free_cursor && free_scroll && free_hover &&
                     capt_cursor && capt_button && capt_scroll &&
                     hover_changed && hover_stable &&
                     lens_drag && anim_bar > 3000 && anim_window &&
-                    assoc_open && assoc_kbd && assoc_closed;
+                    assoc_open && assoc_kbd && assoc_closed &&
+                    stats_counts && stats_toggled && stats_px > 500 &&
+                    stats_window && stats_no_capture && stats_off;
     std::printf(ok ? "PASS: ImGui-панель рисуется и отдаёт захват ввода\n"
                    : "FAIL: проблема с ImGui-панелью\n");
 
     panel.destroy();
+    model.clear();
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &color);
     glfwDestroyWindow(window);

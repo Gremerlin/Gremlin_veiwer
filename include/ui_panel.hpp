@@ -5,6 +5,7 @@
 struct Settings;
 class AnimationPlayer;
 class IDesktopIntegration;
+class Model;
 struct GLFWwindow;
 
 // ---------------------------------------------------------------------------
@@ -66,6 +67,11 @@ public:
     // меняет его напрямую — по аналогии с Settings для ползунков.
     // Реализации без контролов анимаций могут игнорировать (дефолт — no-op).
     virtual void bind_animation(AnimationPlayer* player) { (void)player; }
+
+    // Привязать модель для оверлея статистики (кнопка «Статистика» / клавиша I
+    // переключает Settings::show_stats; панель читает Model::stats() сама).
+    // nullptr = модели нет. Реализации без оверлея могут игнорировать.
+    virtual void bind_model(const Model* model) { (void)model; }
 
     // Привязать регистрацию ассоциаций файлов (кнопка «Ассоциации…» и диалог).
     // Панель вызывает методы сама; nullptr = кнопки нет. Реализации без этой

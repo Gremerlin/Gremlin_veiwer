@@ -40,10 +40,13 @@ public:
     bool on_mouse_button(int button, int action, double x, double y,
                          int fb_w, int fb_h, Settings& s) override;
     bool update_hover(double x, double y, int fb_w, int fb_h) override;
-    bool hover() const override { return hover_ >= 0 || hover_anim_ >= 0; }
+    bool hover() const override { return hover_ >= 0 || hover_anim_ >= 0 || hover_stats_; }
 
     // Привязать плеер анимаций модели (nullptr = нижняя панель скрыта).
     void bind_animation(AnimationPlayer* player) override { player_ = player; }
+
+    // Привязать модель для оверлея статистики (nullptr = оверлея нет).
+    void bind_model(const Model* model) override { model_ = model; }
 
     // Применить геометрию/диапазоны из настроек (вызывается и каждый кадр).
     void configure(const Settings& s);
@@ -57,6 +60,9 @@ public:
     // Hit-test нижней панели анимаций: индекс контрола (AnimControl) или −1.
     int hit_anim(double mx, double my, int fb_w, int fb_h) const;
 
+    // Hit-test кнопки STATS в верхней полосе (координаты GLFW).
+    bool hit_stats(double mx, double my, int fb_w, int fb_h) const;
+
 private:
     // Контролы нижней панели анимаций (порядок = индексы hit_anim).
     enum AnimControl { kAnimPlay = 0, kAnimPrev, kAnimNext, kAnimTimeline };
@@ -69,6 +75,9 @@ private:
 
     // Нижняя панель анимаций (вызывается из draw, если есть клипы).
     void draw_anim_bar(int fb_w, int fb_h);
+
+    // Оверлей статистики (TRIS/OBJS/TEX) под верхней полосой слева.
+    void draw_stats_overlay(int fb_w, int fb_h);
 
     // Геометрия шкалы таймлайна: x0..x1 в пикселях (зависит от ширины окна).
     void timeline_geometry(int fb_w, float& x0, float& x1) const;
@@ -107,4 +116,12 @@ private:
     ValueTex play_label_;                  // PLAY / PAUSE (по состоянию)
     ValueTex clip_label_;                  // имя текущего клипа
     ValueTex time_label_;                  // время / длительность
+
+    // --- статистика модели (кнопка STATS / клавиша I) ---
+    const Model* model_ = nullptr;         // модель для статистики (не владеет)
+    bool show_stats_ = false;              // состояние из Settings (configure)
+    bool hover_stats_ = false;             // курсор над кнопкой STATS
+    GLuint stats_tex_ = 0;                 // подпись STATS
+    int stats_w_ = 0, stats_h_ = 0;
+    ValueTex stats_lines_[3];              // строки оверлея TRIS / OBJS / TEX
 };

@@ -2,11 +2,13 @@
 // hit-test ползунков и значения шкалы LENS (12 / 106 / 200 мм).
 // Нижняя панель анимаций: видна только с клипами, кнопка PLAY переключает
 // проигрывание, таймлайн перематывает время (drag).
+// Кнопка STATS переключает оверлей статистики модели (TRIS/OBJS/TEX).
 #include <glad/glad.h>
 #include <GLFW/glfw3.h>
 
 #include "animation.hpp"
 #include "gl_panel.hpp"
+#include "model.hpp"
 #include "settings.hpp"
 
 #include <cmath>
@@ -104,15 +106,51 @@ int main() {
     std::printf("anim_bar=%d hit_play=%d hit_tl=%d anim_miss=%d toggled=%d seek=%.3f/%.3f\n",
                 anim_bar, hit_play, hit_tl, hit_anim_miss, toggled, seek_press, seek_drag);
 
+    // --- Статистика модели: кнопка STATS (x 710..794) переключает оверлей ---
+    // Модель: один квад (2 треугольника) + одна GL-текстура.
+    Model model;
+    std::vector<Vertex> verts(4);
+    model.meshes.push_back(Model::upload(verts, {0, 1, 2, 0, 2, 3}, 0, glm::vec3(0.8f)));
+    GLuint model_tex = 0;
+    glGenTextures(1, &model_tex);
+    model.textures_gl.push_back(model_tex);
+    ui.bind_model(&model);
+    const ModelStats ms = model.stats();
+    const bool stats_counts = ms.triangles == 2 && ms.objects == 1 && ms.textures == 1;
+    const bool hit_st = ui.hit_stats(750, 18, W, H);
+    const bool hit_st_miss = !ui.hit_stats(150, 100, W, H);
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 750, 18, W, H, s);
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 750, 18, W, H, s);
+    const bool stats_on = s.show_stats;
+    ui.draw(W, H, s);
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    // Оверлей под верхней полосой слева: GL-строки [H-114, H-44), x < 250.
+    int stats_px = 0;
+    for (int y = H - 114; y < H - 44; ++y) {
+        for (int x = 0; x < 250; ++x) {
+            const size_t i = (static_cast<size_t>(y) * W + x) * 4;
+            const int r = px[i], g = px[i + 1], b = px[i + 2];
+            if (std::abs(r - 28) > 6 || std::abs(g - 31) > 6 || std::abs(b - 36) > 6) ++stats_px;
+        }
+    }
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 750, 18, W, H, s);
+    ui.on_mouse_button(GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 750, 18, W, H, s);
+    const bool stats_off = !s.show_stats;
+    std::printf("stats: counts=%d hit=%d%d on=%d px=%d off=%d\n",
+                stats_counts, hit_st, hit_st_miss, stats_on, stats_px, stats_off);
+
     const bool ok = bar > 10000 && accent > 50 && text > 50 &&
                     hit0 == 0 && hit1 == 1 && miss == -1 &&
                     std::fabs(mid - 106.0f) < 0.5f && lo == 12.0f && hi == 200.0f &&
                     anim_bar > 5000 && hit_play == 0 && hit_tl == 3 && hit_anim_miss == -1 &&
                     toggled && std::fabs(seek_press - 1.565f) < 0.02f &&
-                    std::fabs(seek_drag - 0.696f) < 0.02f;
+                    std::fabs(seek_drag - 0.696f) < 0.02f &&
+                    stats_counts && hit_st && hit_st_miss &&
+                    stats_on && stats_px > 300 && stats_off;
     std::printf(ok ? "PASS: панель и ползунки работают\n" : "FAIL: проблема с UI\n");
 
     ui.destroy();
+    model.clear();
     glDeleteFramebuffers(1, &fbo);
     glDeleteTextures(1, &color);
     glfwDestroyWindow(window);
